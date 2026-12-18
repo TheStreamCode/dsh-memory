@@ -2,7 +2,7 @@
  * Memory, Host half.
  *
  * Gives the agent one `memory` tool for curated notes kept across sessions,
- * injects a bounded slice of relevant notes into the system prompt, and serves
+ * adds a bounded slice of relevant notes as prompt context, and serves
  * the Memory page through authenticated routes under /api/dsh-memory.
  *
  * Notes live in one readable JSON file under $DSH_HOME/storages. Nothing is
@@ -90,7 +90,7 @@ function httpStatus(error) {
 }
 
 /**
- * Register the memory tool, prompt section, and Memory page routes.
+ * Register the memory tool, prompt context, and Memory page routes.
  * @param ctx - Host context exposing tools, systemPrompt, and webServer.
  * @param config - limits, injection switch, and style overrides from the patch row.
  */
@@ -121,14 +121,16 @@ export function apply(ctx, config = {}) {
   }
 
   if (injectMemories) {
-    const order = ctx.systemPrompt.getSectionOrder('TOOL_SESSION_QUERY') + 1
-    ctx.effect(() => ctx.systemPrompt.section({
+    // DSH materializes prompt contexts as sourced user-role snapshots, not as
+    // system-prompt sections. Order 230 follows the built-in runtime contexts.
+    ctx.effect(() => ctx.systemPrompt.context({
       name: 'memory:long-term',
-      order,
+      order: 230,
       // Saved text is literal data: never let it be parsed as a prompt variable.
       interpolate: false,
+      required: true,
       text: (assembly) => store.injection(assembly?.session?.header?.cwd, maxInjectedChars),
-    }), 'dsh-memory: prompt section')
+    }), 'dsh-memory: prompt context')
   }
 
   async function route(req, res) {
@@ -211,7 +213,15 @@ export function apply(ctx, config = {}) {
     sendJson(res, 404, { ok: false, error: 'not-found', message: 'Not found.' })
   }
 
-  async function handle(req, res) {
+  async function handle(req, res, peer) {
+    if (peer?.principal?.kind !== 'owner') {
+      sendJson(res, 403, {
+        ok: false,
+        error: 'owner-only',
+        message: 'The Memory page and its API are available only to the owner of this DSH Host.',
+      })
+      return
+    }
     try {
       await route(req, res)
     } catch (error) {

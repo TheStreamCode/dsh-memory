@@ -4,6 +4,17 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+
+- The package declares the Node 24 runtime it already requires.
+
+### Changed
+
+- Automatic recall is now a dynamic prompt context that DSH materializes as a sourced user-role snapshot, not a system-prompt section. The block marks notes as untrusted data, and documentation explains that earlier snapshots can remain in a conversation until DSH compacts it.
+- The **Memory** page routes accept only the authenticated owner principal; non-owner Peers receive 403.
+- Documentation now states per-snapshot character limits and the lifetime of earlier context snapshots accurately.
+- The npm tarball includes the repository policy templates required by `npm run validate`, so the full check and test suite passes from the packed package.
+
 ## [1.0.0] - 2026-12-18
 
 ### Added

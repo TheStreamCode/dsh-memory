@@ -3,7 +3,7 @@
 [![CI](https://github.com/TheStreamCode/dsh-memory/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/TheStreamCode/dsh-memory/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-4d6bfe.svg)](LICENSE)
 
-**Memory is an unofficial DeepSeek Harness plugin for a small, curated memory that survives between sessions.** It adds one `memory` tool, a bounded block of relevant notes in the system prompt, and a minimal **Memory** page in the sidebar.
+**Memory is an unofficial DeepSeek Harness plugin for a small, curated memory that survives between sessions.** It adds one `memory` tool, a bounded block of relevant notes as dynamic prompt context, and a minimal **Memory** page in the sidebar.
 
 It is deliberately not a transcript archive. Use session search for transcripts; use Memory for the handful of durable things worth carrying into every future conversation: preferences, confirmed facts, decisions, and lessons.
 
@@ -17,7 +17,7 @@ It is deliberately not a transcript archive. Use session search for transcripts;
 | Verified with | DSH `0.3.0-rc.4` Desktop on Windows 11 |
 | Runtime dependencies | None |
 | Storage | Local JSON under `$DSH_HOME/storages/dsh-memory.json` |
-| Automatic recall | Global notes plus current-workspace notes, capped at 1,500 characters |
+| Automatic recall | Global notes plus current-workspace notes in a dynamic prompt context, capped at 1,500 characters per snapshot |
 | Saved notes | 30 per scope by default; newer notes replace the least recently updated ones |
 
 ## What the agent can do
@@ -29,20 +29,20 @@ The `memory` tool has four actions:
 | `search` | `query`, optional `kind`, `scope`, `limit` | Keyword search over global notes and the current workspace's notes. Omit `query` to list recent notes. |
 | `remember` | `text`, optional `kind` (`preference`, `fact`, `decision`, `lesson`), optional `scope` | Add one short, important note. The default scope is the session workspace, or global when there is none. |
 | `update` | `id`, new `text` and/or `kind` | Correct a note. |
-| `forget` | `id` | Remove a note permanently. |
+| `forget` | `id` | Remove a note from the store and future prompt contexts. |
 
 Memory is curated, not a log. The tool description tells the agent to save sparingly: only durable preferences, confirmed facts, decisions, and verified lessons that will matter in future sessions, never secrets or temporary state. Before saving, the agent searches for an existing note on the same topic and updates it instead of stacking another. An exact duplicate in the same scope returns the existing note instead of adding a new one.
 
-### Prompt injection
+### Automatic recall and prompt safety
 
-When `injectMemories` is on, the Host adds a system prompt section built from:
+When `injectMemories` is on, the Host contributes a dynamic prompt context named `memory:long-term`. DSH materializes it as a sourced user-role snapshot, not as a system-prompt section, so note text does not receive system-instruction authority. The snapshot is built from:
 
 - every global note, and
 - every note whose workspace matches the session's working directory.
 
-Notes from other workspaces are not injected. The block is limited to `maxInjectedChars` characters (1500 by default), alternates between global and workspace notes, and names the note ids so the agent can update or forget them. Unchanged notes produce identical text; new notes appear from the next model step. The injected text is marked as data rather than instructions.
+Notes from other workspaces are not included. The block is limited to `maxInjectedChars` characters (1500 by default), alternates between global and workspace notes, and names the note ids so the agent can update or forget them. Unchanged notes produce identical text; new notes appear from the next model step. The block marks notes as untrusted data rather than instructions, but no wording makes a language model immune to hostile text. Only save notes you would trust to appear in a prompt; this is a data boundary, not a sandbox.
 
-Injection is skipped when the plugin is used without a workspace. The agent can still search and add global notes.
+DSH keeps earlier prompt-context snapshots in conversation history until it compacts that conversation. A changed snapshot is marked as replacing earlier versions, and the tool and page always use the current store, but a forgotten or edited note can remain in that conversation's history and summaries. This plugin cannot rewrite DSH conversation history. Recall is skipped when the plugin is used without a workspace; the agent can still search and add global notes.
 
 ## Memory page
 
@@ -52,7 +52,7 @@ Open **Memory** from the sidebar. The page lists notes grouped by scope, with a 
 - edit its text or kind inline;
 - delete a note after an inline confirmation.
 
-The page talks only to the plugin's authenticated routes. Notes saved by the agent in a workspace show up there too. New workspace notes are normally created by the agent while working in that workspace.
+The page talks only to the plugin's authenticated routes, which accept the owner principal only. Non-owner Peers of the Host receive 403 from those routes. Notes saved by the agent in a workspace show up there too. New workspace notes are normally created by the agent while working in that workspace.
 
 ## Storage and privacy
 
@@ -74,8 +74,8 @@ Deleting or disabling the plugin does not erase the file. Delete `dsh-memory.jso
 |---|---|---|
 | `maxEntriesPerScope` | `30` | Maximum global notes, and separately maximum notes per workspace. At the cap, adding a note overwrites the least recently updated notes in that scope. |
 | `maxTextChars` | `400` | Maximum characters for one normalized note. |
-| `maxInjectedChars` | `1500` | Character cap for the prompt section, header included. Set to `0` to always inject nothing while keeping the section registered. |
-| `injectMemories` | `true` | Set `false` to keep the tool and page but never add the prompt section. |
+| `maxInjectedChars` | `1500` | Character cap for one prompt-context snapshot, header included. Set to `0` to always contribute an empty context while keeping the registration. |
+| `injectMemories` | `true` | Set `false` to keep the tool and page but never add the prompt context. |
 
 Freshness governs what stays. When a scope is full, the oldest-updated notes in that scope are overwritten by the new note and the tool reports what it replaced. The prompt fills its budget newest first, and search uses recency to break ties. Updating a note refreshes its `updatedAt`; use `update` to keep a note current and `forget` when it no longer applies. The store is not append-only: old notes are meant to be replaced by fresher, more relevant ones.
 
@@ -100,7 +100,7 @@ node scripts/check.mjs
 node --test
 ```
 
-`npm run validate` runs both. The checks cover the manifest, docs and client registration. The tests cover store persistence, duplicate and conflict handling, scoped access, search and deterministic injection, the raw tool definition, HTTP routes, client rendering, and the plugin's activation contract. They use temporary files and synthetic notes. The Host contract and the page were also checked against a live DSH desktop profile during development. Nothing is published to npm; the desktop profile links this folder through `@local/dsh-memory`.
+`npm run validate` runs both. The checks cover the manifest, docs and client registration. The tests cover store persistence, duplicate and conflict handling, scoped access, search and deterministic prompt context, the raw tool definition, owner-only HTTP routes, client rendering, and the plugin's activation contract. They use temporary files and synthetic notes. The Host contract and the page were also checked against a live DSH desktop profile during development. Nothing is published to npm; the desktop profile links this folder through `@local/dsh-memory`.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for contribution scope and checks, [CHANGELOG.md](CHANGELOG.md) for release history and [SECURITY.md](SECURITY.md) for private vulnerability reports.
 
@@ -108,8 +108,8 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for contribution scope and checks, [CHANG
 
 | File | Role |
 |---|---|
-| [`index.js`](index.js) | Host entry: tool, prompt section, authenticated routes |
-| [`lib/store.js`](lib/store.js) | JSON-backed store, validation, search, injection |
+| [`index.js`](index.js) | Host entry: tool, prompt context, owner-only authenticated routes |
+| [`lib/store.js`](lib/store.js) | JSON-backed store, validation, search, prompt context |
 | [`lib/tool.js`](lib/tool.js) | Raw DSH `memory` tool definition |
 | [`client.js`](client.js) | Memory page and sidebar icon |
 | [`cordis.patch.yml`](cordis.patch.yml) | Bundle patch with default configuration |

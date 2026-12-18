@@ -132,7 +132,7 @@ try {
   const mid = store.injection(wsA, 600)
   assert.match(mid, /Global notes/)
   assert.match(mid, /Workspace notes/)
-  // escaping braces are plain text because the prompt section disables interpolation
+  // escaping braces are plain text because the prompt context disables interpolation
   await store.remember({ text: 'Template placeholder {{not_a_variable}} belongs to the user.', kind: 'fact', scope: 'global' })
   assert.equal(store.injection(wsA).includes('{{not_a_variable}}'), true)
 

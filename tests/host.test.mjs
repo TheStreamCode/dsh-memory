@@ -19,7 +19,7 @@ function makeHarness(config = {}, existing = {}) {
   const state = {
     routes: new Map(),
     tools: new Map(),
-    sections: new Map(),
+    contexts: new Map(),
     warns: [],
     disposed: [],
     server: null,
@@ -37,14 +37,10 @@ function makeHarness(config = {}, existing = {}) {
       },
     },
     systemPrompt: {
-      getSectionOrder(name) {
-        assert.equal(name, 'TOOL_SESSION_QUERY')
-        return 2300
-      },
-      section(definition) {
-        assert.equal(state.sections.has(definition.name), false)
-        state.sections.set(definition.name, definition)
-        return () => state.sections.delete(definition.name)
+      context(definition) {
+        assert.equal(state.contexts.has(definition.name), false)
+        state.contexts.set(definition.name, definition)
+        return () => state.contexts.delete(definition.name)
       },
     },
     webServer: {
@@ -77,7 +73,10 @@ async function startServer(state) {
       res.end('missing')
       return
     }
-    Promise.resolve(route.handler(req, res)).catch((error) => {
+    const peer = req.headers['x-test-principal'] === 'guest'
+      ? { principal: { kind: 'guest' } }
+      : { principal: { kind: 'owner' } }
+    Promise.resolve(route.handler(req, res, peer)).catch((error) => {
       if (!res.writableEnded) {
         res.writeHead(500)
         res.end(String(error))
@@ -103,8 +102,9 @@ function disposeHarness(state) {
   }
 }
 
-async function apiRequest(base, path = '/entries', { method = 'GET', body, raw } = {}) {
+async function apiRequest(base, path = '/entries', { method = 'GET', body, raw, principal } = {}) {
   const init = { method, headers: { accept: 'application/json' } }
+  if (principal !== undefined) init.headers['x-test-principal'] = principal
   if (raw !== undefined) {
     init.headers['content-type'] = 'application/json'
     init.body = raw
@@ -129,7 +129,7 @@ try {
   assert.equal(route.kind, 'prefix')
   assert.equal(typeof route.handler, 'function')
   assert.equal(state.tools.size, 1)
-  assert.equal(state.sections.size, 1)
+  assert.equal(state.contexts.size, 1)
 
   const tool = state.tools.get('memory')
   assert.equal(tool.name, 'memory')
@@ -142,16 +142,26 @@ try {
   const rendered = tool.output.render({}, { text: 'hello' })
   assert.deepEqual(rendered, [{ type: 'text', text: 'hello' }])
 
-  const section = state.sections.get('memory:long-term')
-  assert.equal(section.order, 2301)
-  assert.equal(section.interpolate, false)
-  assert.equal(typeof section.text, 'function')
-  assert.equal(section.text({ session: { header: { cwd: wsA } } }), '')
-  assert.equal(section.text({}), '')
-  assert.equal(section.text(undefined), '')
+  const context = state.contexts.get('memory:long-term')
+  assert.equal(context.order, 230)
+  assert.equal(context.interpolate, false)
+  assert.equal(context.required, true)
+  assert.equal(typeof context.text, 'function')
+  assert.equal(context.text({ session: { header: { cwd: wsA } } }), '')
+  assert.equal(context.text({}), '')
+  assert.equal(context.text(undefined), '')
 
   await startServer(state)
-  let response = await apiRequest(state.base)
+  let response = await apiRequest(state.base, '/entries', { principal: 'guest' })
+  assert.equal(response.status, 403)
+  assert.equal(response.payload.error, 'owner-only')
+  assert.equal('entries' in response.payload, false, 'a non-owner gets no note data')
+  response = await apiRequest(state.base, '/entries', {
+    method: 'POST', principal: 'guest', body: { text: 'Guest note', scope: 'global' },
+  })
+  assert.equal(response.status, 403)
+
+  response = await apiRequest(state.base)
   assert.equal(response.status, 200)
   assert.match(response.headers.get('content-type'), /^application\/json; charset=utf-8/)
   assert.equal(response.headers.get('cache-control'), 'no-store')
@@ -176,17 +186,17 @@ try {
   assert.match(out, /^Already saved as \[m-[^\]]+\] \(preference, global\):/)
   assert.equal(out.includes('Saved memory'), false)
 
-  const injectedA = section.text({ session: { header: { cwd: wsA } } })
+  const injectedA = context.text({ session: { header: { cwd: wsA } } })
   assert.match(injectedA, /^## Long-term memory/)
   assert.equal(injectedA.includes('Prefer Italian replies.'), true)
   assert.equal(injectedA.includes('Keep the built-in HTTP fetch provider.'), true)
   assert.equal(injectedA.includes('Use tabs for indentation.'), false, 'wsB note is not injected in wsA')
   assert.equal(injectedA.includes(`Workspace notes (${wsA})`), true)
   assert.ok(injectedA.length <= 900)
-  const injectedB = section.text({ session: { header: { cwd: wsB } } })
+  const injectedB = context.text({ session: { header: { cwd: wsB } } })
   assert.equal(injectedB.includes('Use tabs for indentation.'), true)
   assert.equal(injectedB.includes('Keep the built-in HTTP fetch provider.'), false, 'wsA note is not injected in wsB')
-  const injectedGlobalOnly = section.text({})
+  const injectedGlobalOnly = context.text({})
   assert.equal(injectedGlobalOnly.includes('Workspace notes'), false)
   assert.equal(injectedGlobalOnly.includes('Prefer Italian replies.'), true)
 
@@ -307,7 +317,7 @@ try {
   await assert.rejects(call({ action: 'update', id: noteA, text: 'changed' }, wsB), /not found in this workspace/)
   out = await text({ action: 'update', id: noteA.slice(0, 6), text: 'Use the built-in HTTP fetch provider for pages.', kind: 'fact' })
   assert.match(out, new RegExp(`^Updated \\[${noteA}\\] \\(fact, workspace project-a\\):`))
-  assert.match(section.text({ session: { header: { cwd: wsA } } }), /for pages\./)
+  assert.match(context.text({ session: { header: { cwd: wsA } } }), /for pages\./)
   await assert.rejects(call({ action: 'update', id: noteA, text: 'Run tests before committing.' }), /already exists as memory/)
   out = await text({ action: 'update', id: globalId, text: 'Prefer Italian replies.' }, wsB)
   assert.match(out, /^Updated \[/)
@@ -327,7 +337,7 @@ try {
   const idsBefore = response.payload.entries.map((entry) => entry.id).sort()
   disposeHarness(state)
   assert.equal(state.tools.size, 0)
-  assert.equal(state.sections.size, 0)
+  assert.equal(state.contexts.size, 0)
   assert.equal(state.routes.size, 0)
   await stopServer(state)
   assert.equal(existsSync(storeFile), true)
@@ -337,7 +347,7 @@ try {
 
   const reloaded = makeHarness({ maxEntriesPerScope: 5, maxTextChars: 120, maxInjectedChars: 900, injectMemories: true })
   assert.equal(reloaded.tools.get('memory') !== undefined, true)
-  assert.equal(reloaded.sections.get('memory:long-term').text({ session: { header: { cwd: wsA } } }).includes('for pages.'), true)
+  assert.equal(reloaded.contexts.get('memory:long-term').text({ session: { header: { cwd: wsA } } }).includes('for pages.'), true)
   const reloadedSearch = await reloaded.tools.get('memory').execute({ action: 'search', query: 'metric' }, exec(wsA))
   assert.equal(reloadedSearch.text.includes('Celsius'), true)
   await startServer(reloaded)
@@ -348,7 +358,7 @@ try {
   disposeHarness(reloaded)
 
   const noInject = makeHarness({ injectMemories: false })
-  assert.equal(noInject.sections.size, 0, 'injectMemories:false registers no prompt section')
+  assert.equal(noInject.contexts.size, 0, 'injectMemories:false registers no prompt context')
   assert.equal(noInject.tools.has('memory'), true)
   disposeHarness(noInject)
 
@@ -356,7 +366,7 @@ try {
   const collision = makeHarness({}, { tool: preset })
   assert.equal(collision.tools.get('memory'), preset, 'an existing memory tool is not overwritten')
   assert.equal(collision.warns.some((line) => line.includes('already registered')), true)
-  assert.equal(collision.sections.size, 1)
+  assert.equal(collision.contexts.size, 1)
   disposeHarness(collision)
 
   // ---- newest note overwrites the oldest in its scope, and the tool says which ----

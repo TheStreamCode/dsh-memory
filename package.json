@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Curated long-term memory across sessions: a memory tool, a compact prompt injection, and a minimal Memory page.",
+  "description": "Curated long-term memory across sessions: a memory tool, a compact prompt context, and a minimal Memory page.",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -27,6 +27,7 @@
     "validate": "node scripts/check.mjs && node --test"
   },
   "engines": {
+    "node": ">=24",
     "dsh": "^0.3.0-rc.4"
   },
   "exports": {
@@ -45,6 +46,7 @@
     "icon.svg",
     "scripts",
     "tests",
+    ".github",
     "CONTRIBUTING.md",
     "CHANGELOG.md",
     "SECURITY.md",

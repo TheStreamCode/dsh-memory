@@ -819,7 +819,7 @@ window.__ModuleLoader__.load({
             h('header', { className: 'dm-header' },
               h('div', null,
                 h('h1', { className: 'dm-title' }, 'Memory'),
-                h('p', { className: 'dm-lede' }, 'Notes I keep between sessions: what matters to you and how we work. Correct anything that is wrong.'),
+                h('p', { className: 'dm-lede' }, 'What matters to you and how we work, kept between sessions. Only important notes stay; newer ones replace older ones. Correct anything that is wrong.'),
               ),
               showSide
                 ? h('div', { className: 'dm-side' },

@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join, basename } from 'node:path'
 
 const storeMod = await import('../lib/store.js')
+assert.equal(storeMod.DEFAULT_MAX_ENTRIES, 30)
 
 const dir = mkdtempSync(join(tmpdir(), 'dsh-memory-test-'))
 const file = join(dir, 'nested', 'memory.json')
@@ -135,11 +136,38 @@ try {
   await store.remember({ text: 'Template placeholder {{not_a_variable}} belongs to the user.', kind: 'fact', scope: 'global' })
   assert.equal(store.injection(wsA).includes('{{not_a_variable}}'), true)
 
-  // ---- capacity is enforced per scope ----
-  await assert.rejects(store.remember({ text: 'One more note than the cap allows.', scope: 'global' }), /global memory is full \(4\/4 notes\)/)
+  // ---- capacity: newer notes overwrite the least recently updated notes in that scope ----
+  const globalsBefore = store.list().filter((entry) => entry.scope === 'global').sort((a, b) => a.updatedAt - b.updatedAt)
+  const oldestGlobal = globalsBefore[0]
+  const replaced = await store.remember({ text: 'One more note than the cap allows.', scope: 'global' })
+  assert.equal(replaced.duplicate, false)
+  assert.equal(replaced.evicted.length, 1)
+  assert.equal(replaced.evicted[0].id, oldestGlobal.id)
+  assert.equal(replaced.evicted[0].text, oldestGlobal.text)
+  assert.equal(store.counts().global, 4)
+  assert.equal(store.list().some((entry) => entry.id === oldestGlobal.id), false)
+  const replacementCopy = await store.remember({ text: 'One more note than the cap allows.', scope: 'global' })
+  assert.equal(replacementCopy.duplicate, true)
+  assert.equal(replacementCopy.entry.id, replaced.entry.id)
+  assert.equal(replacementCopy.evicted.length, 0)
   assert.equal(store.counts().global, 4)
   const extraWorkspace = await store.remember({ text: 'Workspace A still has room for another note.', kind: 'fact', scope: 'workspace', workspace: wsA })
   assert.equal(extraWorkspace.duplicate, false)
+
+  // refreshing an old note makes it newer than the next-oldest one
+  const evictFile = join(dir, 'evict.json')
+  const eviction = storeMod.createMemoryStore({ file: evictFile, maxEntriesPerScope: 2, maxTextChars: 80, now })
+  const evictA = await eviction.remember({ text: 'Oldest note A.', scope: 'global' })
+  const evictB = await eviction.remember({ text: 'Oldest note B.', scope: 'global' })
+  await eviction.update(evictA.entry.id, { text: 'Oldest note A, refreshed.' })
+  const evictC = await eviction.remember({ text: 'Fresh note C.', scope: 'global' })
+  assert.equal(evictC.evicted.length, 1)
+  assert.equal(evictC.evicted[0].id, evictB.entry.id, 'the note that was not refreshed is overwritten first')
+  assert.equal(eviction.list().some((entry) => entry.id === evictA.entry.id), true)
+  const evictD = await eviction.remember({ text: 'Fresh note D.', scope: 'global' })
+  assert.equal(evictD.evicted[0].id, evictA.entry.id)
+  assert.equal(eviction.list().length, 2)
+  assert.equal(JSON.parse(readFileSync(evictFile, 'utf8')).entries.length, 2)
 
   // ---- persistence and concurrent writes ----
   const reloaded = storeMod.createMemoryStore({ file, maxEntriesPerScope: 4, maxTextChars: 80 })

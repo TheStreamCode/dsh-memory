@@ -15,11 +15,11 @@ The `memory` tool has four actions:
 | Action | Arguments | Behaviour |
 |---|---|---|
 | `search` | `query`, optional `kind`, `scope`, `limit` | Keyword search over global notes and the current workspace's notes. Omit `query` to list recent notes. |
-| `remember` | `text`, optional `kind` (`preference`, `fact`, `decision`, `lesson`), optional `scope` | Add one short note. The default scope is the session workspace, or global when there is none. |
+| `remember` | `text`, optional `kind` (`preference`, `fact`, `decision`, `lesson`), optional `scope` | Add one short, important note. The default scope is the session workspace, or global when there is none. |
 | `update` | `id`, new `text` and/or `kind` | Correct a note. |
 | `forget` | `id` | Remove a note permanently. |
 
-The tool description tells the agent to save durable facts and preferences, not secrets or temporary state. An exact duplicate in the same scope returns the existing note instead of adding another.
+Memory is curated, not a log. The tool description tells the agent to save sparingly: only durable preferences, confirmed facts, decisions, and verified lessons that will matter in future sessions, never secrets or temporary state. Before saving, the agent searches for an existing note on the same topic and updates it instead of stacking another. An exact duplicate in the same scope returns the existing note instead of adding a new one.
 
 ### Prompt injection
 
@@ -60,10 +60,12 @@ Deleting or disabling the plugin does not erase the file. Delete `dsh-memory.jso
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `maxEntriesPerScope` | `100` | Maximum global notes, and separately maximum notes per workspace. At the cap, adding is refused until a note is removed or merged. |
+| `maxEntriesPerScope` | `30` | Maximum global notes, and separately maximum notes per workspace. At the cap, adding a note overwrites the least recently updated notes in that scope. |
 | `maxTextChars` | `400` | Maximum characters for one normalized note. |
 | `maxInjectedChars` | `1500` | Character cap for the prompt section, header included. Set to `0` to always inject nothing while keeping the section registered. |
 | `injectMemories` | `true` | Set `false` to keep the tool and page but never add the prompt section. |
+
+Freshness governs what stays. When a scope is full, the oldest-updated notes in that scope are overwritten by the new note and the tool reports what it replaced. The prompt fills its budget newest first, and search uses recency to break ties. Updating a note refreshes its `updatedAt`; use `update` to keep a note current and `forget` when it no longer applies. The store is not append-only: old notes are meant to be replaced by fresher, more relevant ones.
 
 Search is keyword based, with accents folded and ids searchable. It is not semantic: add distinctive words to notes you want to find later, and use `search` before saving if you are unsure. The injector is intentionally small so the prompt stays predictable. It includes the most recently updated notes within the cap; use `memory search` to reach older ones.
 

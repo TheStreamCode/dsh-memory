@@ -359,6 +359,23 @@ try {
   assert.equal(collision.sections.size, 1)
   disposeHarness(collision)
 
+  // ---- newest note overwrites the oldest in its scope, and the tool says which ----
+  process.env.DSH_HOME = join(home, 'evict-home')
+  const eviction = makeHarness({ maxEntriesPerScope: 2, maxTextChars: 120, injectMemories: false })
+  const evictionTool = eviction.tools.get('memory')
+  const evictionExec = { agent: { id: 'session-evict', session: { header: { cwd: wsA } } }, signal }
+  const firstOut = await evictionTool.execute({ action: 'remember', text: 'First memory.', kind: 'fact', scope: 'global' }, evictionExec)
+  const secondOut = await evictionTool.execute({ action: 'remember', text: 'Second memory.', kind: 'fact', scope: 'global' }, evictionExec)
+  const thirdOut = await evictionTool.execute({ action: 'remember', text: 'Third memory.', kind: 'fact', scope: 'global' }, evictionExec)
+  assert.match(firstOut.text, /^Saved memory \[m-[0-9a-f]{8}\] \(fact, global\): First memory\.$/)
+  assert.match(secondOut.text, /^Saved memory \[m-[0-9a-f]{8}\] \(fact, global\): Second memory\.$/)
+  assert.match(thirdOut.text, /^Saved memory \[m-[0-9a-f]{8}\] \(fact, global\): Third memory\.\nReplaced older memory \[m-[0-9a-f]{8}\] \(fact, global\): (?:First|Second) memory\.$/)
+  const evictedOnDisk = JSON.parse(readFileSync(join(home, 'evict-home', 'storages', 'dsh-memory.json'), 'utf8'))
+  assert.equal(evictedOnDisk.entries.length, 2)
+  assert.equal(evictedOnDisk.entries.some((entry) => entry.text === 'Third memory.'), true)
+  disposeHarness(eviction)
+  process.env.DSH_HOME = home
+
   console.log('memory host tests: all assertions passed')
 } finally {
   if (previousHome === undefined) delete process.env.DSH_HOME

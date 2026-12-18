@@ -1,0 +1,8 @@
+- insert:
+    - id: dsh-memory
+      name: '@local/dsh-memory'
+      config:
+        maxEntriesPerScope: 100
+        maxTextChars: 400
+        maxInjectedChars: 1500
+        injectMemories: true

@@ -1,0 +1,89 @@
+# Memory for DeepSeek Harness
+
+A small, curated memory that survives between sessions. It adds one `memory` tool, a bounded block of relevant notes in the system prompt, and a minimal **Memory** page in the sidebar.
+
+It is deliberately not a transcript archive. Use session search for transcripts; use Memory for the handful of durable things worth carrying into every future conversation: preferences, confirmed facts, decisions, and lessons.
+
+## Install
+
+Open **Plugins** in DSH, choose **Add plugin**, and pick this folder from disk. When the plugin manager is available in a DSH session, install the bundle from the absolute path of this folder and enable the `dsh-memory` row it creates. No dependencies, API keys, or extra configuration are needed.
+
+## What the agent can do
+
+The `memory` tool has four actions:
+
+| Action | Arguments | Behaviour |
+|---|---|---|
+| `search` | `query`, optional `kind`, `scope`, `limit` | Keyword search over global notes and the current workspace's notes. Omit `query` to list recent notes. |
+| `remember` | `text`, optional `kind` (`preference`, `fact`, `decision`, `lesson`), optional `scope` | Add one short note. The default scope is the session workspace, or global when there is none. |
+| `update` | `id`, new `text` and/or `kind` | Correct a note. |
+| `forget` | `id` | Remove a note permanently. |
+
+The tool description tells the agent to save durable facts and preferences, not secrets or temporary state. An exact duplicate in the same scope returns the existing note instead of adding another.
+
+### Prompt injection
+
+When `injectMemories` is on, the Host adds a system prompt section built from:
+
+- every global note, and
+- every note whose workspace matches the session's working directory.
+
+Notes from other workspaces are not injected. The block is limited to `maxInjectedChars` characters (1500 by default), alternates between global and workspace notes, and names the note ids so the agent can update or forget them. Unchanged notes produce identical text; new notes appear from the next model step. The injected text is marked as data rather than instructions.
+
+Injection is skipped when the plugin is used without a workspace. The agent can still search and add global notes.
+
+## Memory page
+
+Open **Memory** from the sidebar. The page lists notes grouped by scope, with a text filter, a character count, and the note's kind and provenance (the session that saved it or the page). You can:
+
+- add a note, global or scoped to a workspace that already has a note;
+- edit its text or kind inline;
+- delete a note after an inline confirmation.
+
+The page talks only to the plugin's authenticated routes. Notes saved by the agent in a workspace show up there too. New workspace notes are normally created by the agent while working in that workspace.
+
+## Storage and privacy
+
+Notes live in one human-readable file:
+
+```text
+$DSH_HOME/storages/dsh-memory.json
+```
+
+There is no database, telemetry, or external request. Every write is atomic: the new file is written to a temporary file and renamed into place, and the in-memory list changes only after the write succeeds. Writes are serialized within the Host process. If the file cannot be parsed, it is renamed to `dsh-memory.json.corrupt-<timestamp>.json` and memory starts empty rather than silently overwriting it.
+
+The notes become part of the model prompt, so they are visible to the model provider just like the rest of the conversation. Never save credentials, API keys, or other secrets. The file stores only the text, kind, scope, timestamps, the workspace path, and the id of the saving session or the `ui` origin.
+
+Deleting or disabling the plugin does not erase the file. Delete `dsh-memory.json` if you want to remove all notes. This plugin is designed for a single DSH desktop profile; two DSH processes sharing the same `$DSH_HOME` are not synchronized.
+
+## Limits and trade-offs
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `maxEntriesPerScope` | `100` | Maximum global notes, and separately maximum notes per workspace. At the cap, adding is refused until a note is removed or merged. |
+| `maxTextChars` | `400` | Maximum characters for one normalized note. |
+| `maxInjectedChars` | `1500` | Character cap for the prompt section, header included. Set to `0` to always inject nothing while keeping the section registered. |
+| `injectMemories` | `true` | Set `false` to keep the tool and page but never add the prompt section. |
+
+Search is keyword based, with accents folded and ids searchable. It is not semantic: add distinctive words to notes you want to find later, and use `search` before saving if you are unsure. The injector is intentionally small so the prompt stays predictable. It includes the most recently updated notes within the cap; use `memory search` to reach older ones.
+
+## Development
+
+The folder is self-contained, with no install step and no third-party packages.
+
+```powershell
+npm test
+```
+
+The tests cover store persistence, duplicate and conflict handling, scoped access, search and deterministic injection, the raw tool definition, HTTP routes, client rendering, and the plugin's activation contract. The Host contract and the page are also checked against a live DSH desktop profile during development. Nothing is published to npm; the desktop profile links this folder through `@local/dsh-memory`.
+
+## Files
+
+| File | Role |
+|---|---|
+| [`index.js`](index.js) | Host entry: tool, prompt section, authenticated routes |
+| [`lib/store.js`](lib/store.js) | JSON-backed store, validation, search, injection |
+| [`lib/tool.js`](lib/tool.js) | Raw DSH `memory` tool definition |
+| [`client.js`](client.js) | Memory page and sidebar icon |
+| [`cordis.patch.yml`](cordis.patch.yml) | Bundle patch with default configuration |
+| [`locale/en.json`](locale/en.json) | Plugin page title and description |

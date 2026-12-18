@@ -1,0 +1,182 @@
+import assert from 'node:assert/strict'
+
+let captured = null
+globalThis.window = { __ModuleLoader__: { load(spec) { captured = spec } } }
+await import('../client.js')
+
+assert.equal(captured.id, '@local/dsh-memory')
+
+// A minimal hooks shim: the top-level page receives the requested initial states,
+// nested components use their own defaults. No DOM is needed for this smoke test.
+let override = null
+let hookIndex = 0
+const calls = []
+
+const React = {
+  createElement(type, props, ...children) {
+    calls.push(type)
+    if (typeof type === 'function') {
+      const savedOverride = override
+      const savedIndex = hookIndex
+      override = null
+      hookIndex = 0
+      const rendered = type({ ...(props ?? {}), children })
+      override = savedOverride
+      hookIndex = savedIndex
+      return rendered
+    }
+    return { type, props: props ?? {}, children }
+  },
+  useState(initial) {
+    const index = hookIndex++
+    if (override !== null && index < override.length && override[index] !== undefined) {
+      return [override[index], () => {}]
+    }
+    return [typeof initial === 'function' ? initial() : initial, () => {}]
+  },
+  useEffect() {},
+  useLayoutEffect() {},
+  useRef(initial) { return { current: initial } },
+  useCallback(fn) { return fn },
+  useMemo(fn) { return fn() },
+}
+
+const plugin = captured.factory((name) => {
+  assert.equal(name, 'react')
+  return React
+})
+assert.deepEqual(plugin.inject, ['slots'])
+
+const registered = []
+plugin.apply({
+  slots: {
+    inject(slotName, callback) { callback() },
+    register(options, component) {
+      registered.push({ options, component })
+      return () => {}
+    },
+  },
+})
+assert.equal(registered.length, 2)
+assert.equal(registered[0].options.name, 'sidebar.panellist')
+assert.equal(registered[0].options.id, 'memory')
+assert.equal(registered[0].options.order, 26)
+assert.equal(registered[0].options.label(), 'Memory')
+assert.equal(registered[1].options.name, 'main')
+assert.equal(registered[1].options.key, 'memory')
+
+const icon = registered[0].component({ size: 18 })
+assert.equal(icon.type, 'svg')
+assert.equal(icon.props.width, 18)
+assert.equal(icon.props['aria-hidden'], true)
+
+const entryA = {
+  id: 'm-aaaaaaaa',
+  text: 'Prefer concise Italian replies.',
+  kind: 'preference',
+  scope: 'global',
+  workspace: null,
+  createdAt: 1766000000000,
+  updatedAt: 1766000001000,
+  source: { sessionId: 'abcdef1234567890' },
+}
+const entryB = {
+  id: 'm-bbbbbbbb',
+  text: 'Keep the built-in HTTP fetch provider.',
+  kind: 'decision',
+  scope: 'workspace',
+  workspace: 'C:\\work\\project-a',
+  createdAt: 1766000002000,
+  updatedAt: 1766000003000,
+  source: { origin: 'ui' },
+}
+const limits = { maxEntriesPerScope: 100, maxTextChars: 400 }
+
+function state(entries, changes = {}) {
+  const values = new Array(11)
+  values[0] = entries
+  values[1] = limits
+  values[2] = false
+  values[3] = ''
+  for (const [key, value] of Object.entries(changes)) values[Number(key)] = value
+  return values
+}
+
+function render(values) {
+  override = values
+  hookIndex = 0
+  const tree = registered[1].component({})
+  override = null
+  hookIndex = 0
+  return JSON.stringify(tree)
+}
+
+const loading = render(state([], { 2: true }))
+assert.match(loading, /Loading memory/)
+assert.match(loading, /"aria-label":"Memory"/)
+assert.equal(calls.includes('style'), true)
+
+const empty = render(state([]))
+assert.match(empty, /Nothing remembered yet\./)
+assert.match(empty, /0 notes/)
+assert.match(empty, /Add a note/)
+assert.match(empty, /dm-empty-glyph/)
+
+const failed = render(state([], { 3: 'The Memory service is unavailable.' }))
+assert.match(failed, /The Memory service is unavailable\./)
+assert.match(failed, /"role":"alert"/)
+assert.match(failed, /Retry/)
+
+const loaded = render(state([entryA, entryB]))
+assert.match(loaded, /2 notes/)
+assert.match(loaded, /Prefer concise Italian replies\./)
+assert.match(loaded, /Keep the built-in HTTP fetch provider\./)
+assert.match(loaded, /Global/)
+assert.match(loaded, /project-a/)
+assert.match(loaded, /Session abcdef12/)
+assert.match(loaded, /Added on this page/)
+assert.match(loaded, /Preference/)
+assert.match(loaded, /Decision/)
+assert.match(loaded, /Filter notes/)
+assert.match(loaded, /Edit note: Prefer concise Italian replies\./)
+assert.match(loaded, /Delete note: Keep the built-in HTTP fetch provider\./)
+assert.match(loaded, /Updated /)
+assert.equal(loaded.includes('New note text'), false)
+
+const adding = render(state([entryA, entryB], { 4: true }))
+assert.match(adding, /"className":"dm-composer"/)
+assert.match(adding, /New note text/)
+assert.match(adding, /A preference, decision or fact worth keeping/)
+assert.match(adding, /Add note/)
+assert.match(adding, /Close editor/)
+assert.match(adding, /"aria-expanded":true/)
+assert.equal(adding.includes('Add a note'), false, 'the empty-state CTA is hidden while adding')
+
+const editing = render(state([entryA, entryB], { 5: entryA.id }))
+assert.match(editing, /Edit note m-aaaaaaaa/)
+assert.match(editing, /"aria-label":"Note text"/)
+assert.match(editing, /Save changes/)
+assert.match(editing, /Cancel/)
+
+const confirming = render(state([entryA, entryB], { 6: entryB.id }))
+assert.match(confirming, /Delete this note\?/)
+assert.match(confirming, /Delete note: Keep the built-in HTTP fetch provider\./)
+// "Deleting..." is only rendered when the busy prop is true; here the buttons say Delete.
+assert.equal(confirming.includes('Deleting…'), false)
+
+const filtered = render(state([entryA, entryB], { 9: 'tabs' }))
+assert.match(filtered, /No notes match \\"tabs\\"\./)
+assert.match(filtered, /Clear filter/)
+assert.match(filtered, /0 of 2 notes/)
+
+const filteredHit = render(state([entryA, entryB], { 9: 'http' }))
+assert.match(filteredHit, /Keep the built-in HTTP fetch provider\./)
+assert.equal(filteredHit.includes('Prefer concise Italian replies.'), false)
+assert.match(filteredHit, /1 of 2 notes/)
+
+const one = render(state([entryA]))
+assert.match(one, /1 note/)
+assert.equal(one.includes('2 notes'), false)
+assert.match(loaded, /"className":"dm-notice"/)
+
+console.log('memory client smoke test: all assertions passed')

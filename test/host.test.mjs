@@ -1,0 +1,367 @@
+import assert from 'node:assert/strict'
+import http from 'node:http'
+import { once } from 'node:events'
+import { mkdtempSync, rmSync, existsSync, readFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+const home = mkdtempSync(join(tmpdir(), 'dsh-memory-host-'))
+const previousHome = process.env.DSH_HOME
+process.env.DSH_HOME = home
+const wsA = join(home, 'project-a')
+const wsB = join(home, 'project-b')
+const storeFile = join(home, 'storages', 'dsh-memory.json')
+
+const mod = await import('../index.js')
+assert.deepEqual(mod.inject, ['tools', 'systemPrompt', 'webServer'])
+
+function makeHarness(config = {}, existing = {}) {
+  const state = {
+    routes: new Map(),
+    tools: new Map(),
+    sections: new Map(),
+    warns: [],
+    disposed: [],
+    server: null,
+    base: '',
+  }
+  if (existing.tool) state.tools.set('memory', existing.tool)
+  const ctx = {
+    logger: { warn: (message) => state.warns.push(String(message)), info() {} },
+    tools: {
+      get(name) { return state.tools.get(name) },
+      register(definition) {
+        if (state.tools.has(definition.name)) throw new Error('duplicate tool')
+        state.tools.set(definition.name, definition)
+        return () => { if (state.tools.get(definition.name) === definition) state.tools.delete(definition.name) }
+      },
+    },
+    systemPrompt: {
+      getSectionOrder(name) {
+        assert.equal(name, 'TOOL_SESSION_QUERY')
+        return 2300
+      },
+      section(definition) {
+        assert.equal(state.sections.has(definition.name), false)
+        state.sections.set(definition.name, definition)
+        return () => state.sections.delete(definition.name)
+      },
+    },
+    webServer: {
+      register(route) {
+        assert.equal(state.routes.has(route.path), false)
+        state.routes.set(route.path, route)
+        return () => state.routes.delete(route.path)
+      },
+    },
+    effect(fn) {
+      const dispose = fn()
+      if (typeof dispose === 'function') state.disposed.push(dispose)
+      return dispose
+    },
+  }
+  mod.apply(ctx, config)
+  return state
+}
+
+async function startServer(state) {
+  state.server = http.createServer((req, res) => {
+    const url = new URL(req.url, 'http://127.0.0.1')
+    let route
+    for (const candidate of state.routes.values()) {
+      if (candidate.kind === 'prefix' && url.pathname.startsWith(candidate.path)) route = candidate
+      if (candidate.kind === 'exact' && url.pathname === candidate.path) route = candidate
+    }
+    if (!route) {
+      res.writeHead(404)
+      res.end('missing')
+      return
+    }
+    Promise.resolve(route.handler(req, res)).catch((error) => {
+      if (!res.writableEnded) {
+        res.writeHead(500)
+        res.end(String(error))
+      }
+    })
+  })
+  state.server.listen(0, '127.0.0.1')
+  await once(state.server, 'listening')
+  state.base = `http://127.0.0.1:${state.server.address().port}/api/dsh-memory`
+}
+
+async function stopServer(state) {
+  if (state.server !== null) {
+    state.server.closeAllConnections?.()
+    await new Promise((resolve) => state.server.close(resolve))
+    state.server = null
+  }
+}
+
+function disposeHarness(state) {
+  for (const dispose of state.disposed.splice(0)) {
+    if (typeof dispose === 'function') dispose()
+  }
+}
+
+async function apiRequest(base, path = '/entries', { method = 'GET', body, raw } = {}) {
+  const init = { method, headers: { accept: 'application/json' } }
+  if (raw !== undefined) {
+    init.headers['content-type'] = 'application/json'
+    init.body = raw
+  } else if (body !== undefined) {
+    init.headers['content-type'] = 'application/json'
+    init.body = JSON.stringify(body)
+  }
+  const response = await fetch(`${base}${path}`, init)
+  let payload = null
+  try {
+    payload = await response.json()
+  } catch {
+    payload = null
+  }
+  return { status: response.status, headers: response.headers, payload }
+}
+
+try {
+  const state = makeHarness({ maxEntriesPerScope: 5, maxTextChars: 120, maxInjectedChars: 900, injectMemories: true })
+  assert.equal(state.routes.size, 1)
+  const route = state.routes.get('/api/dsh-memory')
+  assert.equal(route.kind, 'prefix')
+  assert.equal(typeof route.handler, 'function')
+  assert.equal(state.tools.size, 1)
+  assert.equal(state.sections.size, 1)
+
+  const tool = state.tools.get('memory')
+  assert.equal(tool.name, 'memory')
+  assert.equal(tool.host, 'independent')
+  assert.equal(tool.parameters.required[0], 'action')
+  assert.deepEqual(tool.parameters.properties.action.enum, ['search', 'remember', 'update', 'forget'])
+  assert.deepEqual(tool.parameters.properties.kind.enum, ['preference', 'fact', 'decision', 'lesson'])
+  assert.match(tool.description, /long-term memory/)
+  assert.match(tool.description, /Never save secrets/)
+  const rendered = tool.output.render({}, { text: 'hello' })
+  assert.deepEqual(rendered, [{ type: 'text', text: 'hello' }])
+
+  const section = state.sections.get('memory:long-term')
+  assert.equal(section.order, 2301)
+  assert.equal(section.interpolate, false)
+  assert.equal(typeof section.text, 'function')
+  assert.equal(section.text({ session: { header: { cwd: wsA } } }), '')
+  assert.equal(section.text({}), '')
+  assert.equal(section.text(undefined), '')
+
+  await startServer(state)
+  let response = await apiRequest(state.base)
+  assert.equal(response.status, 200)
+  assert.match(response.headers.get('content-type'), /^application\/json; charset=utf-8/)
+  assert.equal(response.headers.get('cache-control'), 'no-store')
+  assert.deepEqual(response.payload, { ok: true, entries: [], limits: { maxEntriesPerScope: 5, maxTextChars: 120 } })
+
+  const signal = new AbortController().signal
+  const exec = (cwd, id = 'session-aaa') => ({ agent: { id, session: { header: { cwd } } }, signal })
+  const call = (args, cwd = wsA, id = 'session-aaa') => tool.execute(args, exec(cwd, id))
+  const text = async (args, cwd = wsA, id = 'session-aaa') => (await call(args, cwd, id)).text
+
+  // ---- remember / search / injection through the real tool ----
+  let out = await text({ action: 'remember', text: 'Prefer Italian replies.', kind: 'preference', scope: 'global' })
+  const globalId = out.match(/\[(m-[0-9a-f]{8})\]/)[1]
+  assert.match(out, /^Saved memory \[m-[0-9a-f]{8}\] \(preference, global\): Prefer Italian replies\.$/)
+  out = await text({ action: 'remember', text: 'Keep the built-in HTTP fetch provider.', kind: 'decision' })
+  const noteA = out.match(/\[(m-[0-9a-f]{8})\]/)[1]
+  assert.match(out, /^Saved memory \[m-[^)]+\] \(decision, workspace project-a\):/)
+  out = await text({ action: 'remember', text: 'Use tabs for indentation.', kind: 'preference', scope: 'workspace' }, wsB)
+  const noteB = out.match(/\[(m-[0-9a-f]{8})\]/)[1]
+  assert.match(out, /\(preference, workspace project-b\)/)
+  out = await text({ action: 'remember', text: 'prefer italian replies.', scope: 'global' })
+  assert.match(out, /^Already saved as \[m-[^\]]+\] \(preference, global\):/)
+  assert.equal(out.includes('Saved memory'), false)
+
+  const injectedA = section.text({ session: { header: { cwd: wsA } } })
+  assert.match(injectedA, /^## Long-term memory/)
+  assert.equal(injectedA.includes('Prefer Italian replies.'), true)
+  assert.equal(injectedA.includes('Keep the built-in HTTP fetch provider.'), true)
+  assert.equal(injectedA.includes('Use tabs for indentation.'), false, 'wsB note is not injected in wsA')
+  assert.equal(injectedA.includes(`Workspace notes (${wsA})`), true)
+  assert.ok(injectedA.length <= 900)
+  const injectedB = section.text({ session: { header: { cwd: wsB } } })
+  assert.equal(injectedB.includes('Use tabs for indentation.'), true)
+  assert.equal(injectedB.includes('Keep the built-in HTTP fetch provider.'), false, 'wsA note is not injected in wsB')
+  const injectedGlobalOnly = section.text({})
+  assert.equal(injectedGlobalOnly.includes('Workspace notes'), false)
+  assert.equal(injectedGlobalOnly.includes('Prefer Italian replies.'), true)
+
+  out = await text({ action: 'search', query: 'tabs' })
+  assert.equal(out, 'No memories matched "tabs". Try fewer or different words; search checks keywords, not meaning.')
+  out = await text({ action: 'search', query: 'fetch' })
+  assert.match(out, /^Memory search for "fetch"\. Memories \(1\):/)
+  assert.equal(out.includes(noteA), true)
+  out = await text({ action: 'search', query: 'tabs' }, wsB)
+  assert.equal(out.includes('Use tabs for indentation.'), true)
+  out = await text({ action: 'search' })
+  assert.match(out, /^Memories \(2\):/)
+  out = await text({ action: 'search', query: 'fetch', scope: 'global' })
+  assert.match(out, /^No memories matched "fetch"/)
+  out = await text({ action: 'search', kind: 'decision' })
+  assert.equal(out.includes(noteA), true)
+  out = await text({ action: 'search', limit: 1 })
+  assert.match(out, /^Memories \(showing 1 of 2\):/)
+  out = await text({ action: 'search', scope: 'workspace' }, null)
+  assert.match(out, /This session has no workspace/)
+
+  // ---- validation and cancellation on the tool path ----
+  await assert.rejects(call({ action: 'remember', text: '   ' }), /remember needs non-empty "text"/)
+  await assert.rejects(call({ action: 'remember', text: 'x', scope: 'workspace' }, null), /has no workspace/)
+  await assert.rejects(call({ action: 'nope' }), /action must be one of/)
+  await assert.rejects(call({ action: 'search', limit: 0 }), /limit must be an integer/)
+  await assert.rejects(call({ action: 'search', limit: 21 }), /limit must be an integer/)
+  await assert.rejects(call({ action: 'search', scope: 'everything' }), /scope for search must be/)
+  await assert.rejects(call({ action: 'search', kind: 'wish' }), /kind must be one of/)
+  await assert.rejects(call({ action: 'update', id: globalId }), /needs new "text" or "kind"/)
+  await assert.rejects(call({ action: 'forget' }), /needs the "id"/)
+  const aborted = new AbortController()
+  aborted.abort(new Error('caller stopped it'))
+  await assert.rejects(tool.execute({ action: 'search' }, { agent: exec(wsA).agent, signal: aborted.signal }), /caller stopped it/)
+
+  // ---- HTTP list and create ----
+  response = await apiRequest(state.base)
+  assert.equal(response.payload.entries.length, 3)
+  assert.equal(response.payload.entries.find((entry) => entry.id === globalId).source.sessionId, 'session-aaa')
+  response = await apiRequest(state.base, '/entries', { method: 'POST', body: { text: 'Use the metric system.', kind: 'preference', scope: 'global' } })
+  assert.equal(response.status, 200)
+  assert.equal(response.payload.duplicate, false)
+  const metricId = response.payload.entry.id
+  assert.deepEqual(response.payload.entry.source, { origin: 'ui' })
+  assert.equal(response.payload.entry.scope, 'global')
+  response = await apiRequest(state.base, '/entries', { method: 'POST', body: { text: 'Use the metric system.', kind: 'preference', scope: 'global' } })
+  assert.equal(response.status, 200)
+  assert.equal(response.payload.duplicate, true)
+  assert.equal(response.payload.entry.id, metricId)
+  response = await apiRequest(state.base, '/entries', { method: 'POST', body: { text: 'Test coverage lives under test/.', kind: 'fact', scope: 'workspace', workspace: wsA } })
+  assert.equal(response.status, 200)
+  const coverageId = response.payload.entry.id
+  assert.equal(response.payload.entry.workspace, wsA)
+  response = await apiRequest(state.base, '/entries', { method: 'POST', body: { text: 'Run tests before committing.', kind: 'decision', scope: 'workspace', workspace: wsA } })
+  assert.equal(response.status, 200)
+  const testsId = response.payload.entry.id
+  response = await apiRequest(state.base, '/entries', { method: 'POST', body: { text: 'A default-scope note.' } })
+  assert.equal(response.status, 200)
+  assert.equal(response.payload.entry.scope, 'global')
+  const defaultId = response.payload.entry.id
+
+  // list rows are copies ordered by update time and carry every field the page needs
+  response = await apiRequest(state.base)
+  assert.ok(response.payload.entries.some((entry) => entry.id === defaultId))
+  for (const entry of response.payload.entries) {
+    for (const key of ['id', 'text', 'kind', 'scope', 'workspace', 'createdAt', 'updatedAt', 'source']) assert.ok(key in entry, key)
+  }
+
+  // ---- HTTP errors and methods ----
+  assert.equal((await apiRequest(state.base, '/nope')).status, 404)
+  response = await apiRequest(state.base, '/entries', { method: 'PUT' })
+  assert.equal(response.status, 405)
+  assert.match(response.headers.get('allow'), /GET, POST/)
+  response = await apiRequest(state.base, '/entries', { method: 'POST', raw: '{' })
+  assert.equal(response.status, 400)
+  assert.equal(response.payload.error, 'invalid-json')
+  response = await apiRequest(state.base, '/entries', { method: 'POST', body: { text: '   ', scope: 'global' } })
+  assert.equal(response.status, 400)
+  assert.equal(response.payload.error, 'invalid')
+  assert.match(response.payload.message, /Memory text is empty/)
+  response = await apiRequest(state.base, '/entries', { method: 'POST', body: { text: 'x', kind: 'wish' } })
+  assert.equal(response.status, 400)
+  response = await apiRequest(state.base, '/entries', { method: 'POST', body: { text: 'x', scope: 'all' } })
+  assert.equal(response.status, 400)
+  assert.equal(response.payload.error, 'invalid-scope')
+  response = await apiRequest(state.base, '/entries', { method: 'POST', body: { text: 'x', scope: 'workspace' } })
+  assert.equal(response.status, 400)
+  assert.match(response.payload.message, /workspace path is required/)
+  response = await apiRequest(state.base, '/entries', { method: 'POST', body: { text: 'x', scope: 'workspace', workspace: 5 } })
+  assert.equal(response.status, 400)
+  assert.equal(response.payload.error, 'invalid-workspace')
+  response = await apiRequest(state.base, '/entries', { method: 'POST', raw: JSON.stringify({ text: 'x'.repeat(130), scope: 'global' }) })
+  assert.equal(response.status, 400)
+  assert.match(response.payload.message, /Memory text is too long/)
+
+  // ---- HTTP patch and delete ----
+  response = await apiRequest(state.base, `/entries/${metricId}`, { method: 'PATCH', body: { text: 'Use the metric system and Celsius.', kind: 'preference' } })
+  assert.equal(response.status, 200)
+  assert.equal(response.payload.entry.text, 'Use the metric system and Celsius.')
+  response = await apiRequest(state.base, `/entries/${metricId}`, { method: 'PATCH', body: { text: 'Prefer Italian replies.' } })
+  assert.equal(response.status, 409)
+  assert.equal(response.payload.error, 'conflict')
+  response = await apiRequest(state.base, '/entries/m-notfound', { method: 'PATCH', body: { text: 'x' } })
+  assert.equal(response.status, 404)
+  assert.equal(response.payload.error, 'not-found')
+  response = await apiRequest(state.base, `/entries/${metricId}`, { method: 'PATCH', body: {} })
+  assert.equal(response.status, 400)
+  response = await apiRequest(state.base, `/entries/${metricId}`, { method: 'PUT' })
+  assert.equal(response.status, 405)
+  assert.match(response.headers.get('allow'), /PATCH, DELETE/)
+  response = await apiRequest(state.base, `/entries/${coverageId}`, { method: 'DELETE' })
+  assert.equal(response.status, 200)
+  assert.equal(response.payload.entry.id, coverageId)
+  response = await apiRequest(state.base, `/entries/${coverageId}`, { method: 'DELETE' })
+  assert.equal(response.status, 404)
+
+  // ---- tool update, forget, and scope boundaries after the HTTP mutations ----
+  await assert.rejects(call({ action: 'update', id: noteA, text: 'changed' }, wsB), /not found in this workspace/)
+  out = await text({ action: 'update', id: noteA.slice(0, 6), text: 'Use the built-in HTTP fetch provider for pages.', kind: 'fact' })
+  assert.match(out, new RegExp(`^Updated \\[${noteA}\\] \\(fact, workspace project-a\\):`))
+  assert.match(section.text({ session: { header: { cwd: wsA } } }), /for pages\./)
+  await assert.rejects(call({ action: 'update', id: noteA, text: 'Run tests before committing.' }), /already exists as memory/)
+  out = await text({ action: 'update', id: globalId, text: 'Prefer Italian replies.' }, wsB)
+  assert.match(out, /^Updated \[/)
+  out = await text({ action: 'search', query: 'metric' })
+  assert.equal(out.includes('Celsius'), true)
+  await assert.rejects(call({ action: 'forget', id: noteB }, wsA), /not found in this workspace/)
+  out = await text({ action: 'forget', id: noteB }, wsB)
+  assert.match(out, /^Forgot \[m-[^\]]+\] \(preference, workspace project-b\): Use tabs for indentation\.$/)
+  out = await text({ action: 'search', query: 'tabs' }, wsB)
+  assert.match(out, /^No memories matched/)
+  out = await text({ action: 'remember', text: 'No project context needed.', kind: 'fact' }, null, 'session-bbb')
+  assert.match(out, /\(fact, global\): No project context needed\.$/)
+
+  // ---- a restart reloads from disk and a disabled injector adds no section ----
+  response = await apiRequest(state.base)
+  const countBefore = response.payload.entries.length
+  const idsBefore = response.payload.entries.map((entry) => entry.id).sort()
+  disposeHarness(state)
+  assert.equal(state.tools.size, 0)
+  assert.equal(state.sections.size, 0)
+  assert.equal(state.routes.size, 0)
+  await stopServer(state)
+  assert.equal(existsSync(storeFile), true)
+  const onDisk = JSON.parse(readFileSync(storeFile, 'utf8'))
+  assert.equal(onDisk.version, 1)
+  assert.equal(onDisk.entries.length, countBefore)
+
+  const reloaded = makeHarness({ maxEntriesPerScope: 5, maxTextChars: 120, maxInjectedChars: 900, injectMemories: true })
+  assert.equal(reloaded.tools.get('memory') !== undefined, true)
+  assert.equal(reloaded.sections.get('memory:long-term').text({ session: { header: { cwd: wsA } } }).includes('for pages.'), true)
+  const reloadedSearch = await reloaded.tools.get('memory').execute({ action: 'search', query: 'metric' }, exec(wsA))
+  assert.equal(reloadedSearch.text.includes('Celsius'), true)
+  await startServer(reloaded)
+  const listAfter = (await apiRequest(reloaded.base)).payload.entries
+  assert.equal(listAfter.length, countBefore)
+  assert.deepEqual(listAfter.map((entry) => entry.id).sort(), idsBefore)
+  await stopServer(reloaded)
+  disposeHarness(reloaded)
+
+  const noInject = makeHarness({ injectMemories: false })
+  assert.equal(noInject.sections.size, 0, 'injectMemories:false registers no prompt section')
+  assert.equal(noInject.tools.has('memory'), true)
+  disposeHarness(noInject)
+
+  const preset = { name: 'memory', description: 'pre-existing tool' }
+  const collision = makeHarness({}, { tool: preset })
+  assert.equal(collision.tools.get('memory'), preset, 'an existing memory tool is not overwritten')
+  assert.equal(collision.warns.some((line) => line.includes('already registered')), true)
+  assert.equal(collision.sections.size, 1)
+  disposeHarness(collision)
+
+  console.log('memory host tests: all assertions passed')
+} finally {
+  if (previousHome === undefined) delete process.env.DSH_HOME
+  else process.env.DSH_HOME = previousHome
+  rmSync(home, { recursive: true, force: true })
+}

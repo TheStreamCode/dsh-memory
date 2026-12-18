@@ -1,12 +1,24 @@
-# Memory for DeepSeek Harness
+# Memory: DeepSeek Harness plugin
 
-A small, curated memory that survives between sessions. It adds one `memory` tool, a bounded block of relevant notes in the system prompt, and a minimal **Memory** page in the sidebar.
+[![CI](https://github.com/TheStreamCode/dsh-memory/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/TheStreamCode/dsh-memory/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-4d6bfe.svg)](LICENSE)
+
+**Memory is an unofficial DeepSeek Harness plugin for a small, curated memory that survives between sessions.** It adds one `memory` tool, a bounded block of relevant notes in the system prompt, and a minimal **Memory** page in the sidebar.
 
 It is deliberately not a transcript archive. Use session search for transcripts; use Memory for the handful of durable things worth carrying into every future conversation: preferences, confirmed facts, decisions, and lessons.
 
-## Install
+## At a glance
 
-Open **Plugins** in DSH, choose **Add plugin**, and pick this folder from disk. When the plugin manager is available in a DSH session, install the bundle from the absolute path of this folder and enable the `dsh-memory` row it creates. No dependencies, API keys, or extra configuration are needed.
+| | |
+| --- | --- |
+| Package | `@local/dsh-memory` 1.0.0 |
+| Distribution | Local plugin bundle in this private, pre-release repository; no npm package yet |
+| Type | DeepSeek Harness Host + Client plugin bundle |
+| Verified with | DSH `0.3.0-rc.4` Desktop on Windows 11 |
+| Runtime dependencies | None |
+| Storage | Local JSON under `$DSH_HOME/storages/dsh-memory.json` |
+| Automatic recall | Global notes plus current-workspace notes, capped at 1,500 characters |
+| Saved notes | 30 per scope by default; newer notes replace the least recently updated ones |
 
 ## What the agent can do
 
@@ -69,15 +81,28 @@ Freshness governs what stays. When a scope is full, the oldest-updated notes in 
 
 Search is keyword based, with accents folded and ids searchable. It is not semantic: add distinctive words to notes you want to find later, and use `search` before saving if you are unsure. The injector is intentionally small so the prompt stays predictable. It includes the most recently updated notes within the cap; use `memory search` to reach older ones.
 
+## Requirements and compatibility
+
+- DeepSeek Harness `0.3.0-rc.4` (0.3.x); the package declares `engines.dsh: "^0.3.0-rc.4"`.
+- Verified in DSH Desktop on Windows 11. Other hosts and platforms have not been verified.
+- No optional services or credentials are needed. The active model provider receives the notes as part of the prompt.
+
+## Install
+
+Open **Plugins** in DSH, choose **Add plugin**, and pick this folder from disk. When the plugin manager is available in a DSH session, install the bundle from the absolute path of this folder and enable the `dsh-memory` row it creates. No dependencies, API keys, or extra configuration are needed.
+
 ## Development
 
-The folder is self-contained, with no install step and no third-party packages.
+Requires Node.js 24. There is nothing to install.
 
-```powershell
-npm test
+```sh
+node scripts/check.mjs
+node --test
 ```
 
-The tests cover store persistence, duplicate and conflict handling, scoped access, search and deterministic injection, the raw tool definition, HTTP routes, client rendering, and the plugin's activation contract. The Host contract and the page are also checked against a live DSH desktop profile during development. Nothing is published to npm; the desktop profile links this folder through `@local/dsh-memory`.
+`npm run validate` runs both. The checks cover the manifest, docs and client registration. The tests cover store persistence, duplicate and conflict handling, scoped access, search and deterministic injection, the raw tool definition, HTTP routes, client rendering, and the plugin's activation contract. They use temporary files and synthetic notes. The Host contract and the page were also checked against a live DSH desktop profile during development. Nothing is published to npm; the desktop profile links this folder through `@local/dsh-memory`.
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for contribution scope and checks, [CHANGELOG.md](CHANGELOG.md) for release history and [SECURITY.md](SECURITY.md) for private vulnerability reports.
 
 ## Files
 
@@ -89,3 +114,9 @@ The tests cover store persistence, duplicate and conflict handling, scoped acces
 | [`client.js`](client.js) | Memory page and sidebar icon |
 | [`cordis.patch.yml`](cordis.patch.yml) | Bundle patch with default configuration |
 | [`locale/en.json`](locale/en.json) | Plugin page title and description |
+
+## License
+
+[MIT](LICENSE) © 2026 Michael Gasperini.
+
+This is an unofficial community plugin. It is not affiliated with or endorsed by DeepSeek. DeepSeek and DeepSeek Harness are trademarks of their respective owners.

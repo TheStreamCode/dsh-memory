@@ -1,0 +1,80 @@
+name: Bug report
+description: Report a problem with Memory on DeepSeek Harness.
+title: "[Bug]: "
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting an issue. Please include enough detail to reproduce it in a clean DSH profile.
+        Do not paste real Memory notes, credentials or private session data; use synthetic examples and remove private data from screenshots.
+  - type: input
+    id: dsh-version
+    attributes:
+      label: DeepSeek Harness version
+      description: Find this in DSH Settings or the About dialog.
+      placeholder: 0.3.0-rc.4
+    validations:
+      required: true
+  - type: dropdown
+    id: host
+    attributes:
+      label: DSH host and operating system
+      options:
+        - Desktop on Windows
+        - Desktop on macOS
+        - Desktop on Linux
+        - Web client
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What happened
+      description: Describe the visible problem and where it appears in the Memory page or memory tool.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Enable Memory in Plugins
+        2. Add a synthetic note or ask the agent to remember one
+        3. Observe ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Screenshots or diagnostics
+      description: Optional. Use synthetic notes only and remove private data before attaching anything.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Memory page
+        - memory tool
+        - automatic recall
+        - storage or configuration
+        - Other
+    validations:
+      required: true
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checks
+      options:
+        - label: I searched existing issues for the same problem.
+          required: true
+        - label: I removed private data and real notes from anything attached.
+          required: true

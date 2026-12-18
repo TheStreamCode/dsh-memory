@@ -5,6 +5,14 @@
   "type": "module",
   "description": "Curated long-term memory across sessions: a memory tool, a compact prompt injection, and a minimal Memory page.",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/TheStreamCode/dsh-memory.git"
+  },
+  "bugs": {
+    "url": "https://github.com/TheStreamCode/dsh-memory/issues"
+  },
+  "homepage": "https://github.com/TheStreamCode/dsh-memory#readme",
   "keywords": [
     "deepseek-harness",
     "dsh",
@@ -14,7 +22,9 @@
     "recall"
   ],
   "scripts": {
-    "test": "node test/store.test.mjs && node test/host.test.mjs && node test/client.test.mjs"
+    "test": "node --test",
+    "check": "node scripts/check.mjs",
+    "validate": "node scripts/check.mjs && node --test"
   },
   "engines": {
     "dsh": "^0.3.0-rc.4"
@@ -33,6 +43,12 @@
     "cordis.patch.yml",
     "locale/*.json",
     "icon.svg",
+    "scripts",
+    "tests",
+    "CONTRIBUTING.md",
+    "CHANGELOG.md",
+    "SECURITY.md",
+    "LICENSE",
     "README.md"
   ],
   "dsh": {

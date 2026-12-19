@@ -1,6 +1,6 @@
 {
   "name": "@thestreamcode/dsh-memory",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "type": "module",
   "description": "Curated long-term memory across sessions: a memory tool, a compact prompt context, and a minimal Memory page.",
   "license": "MIT",
@@ -47,6 +47,7 @@
     "cordis.patch.yml",
     "locale/*.json",
     "icon.svg",
+    "assets/cover.webp",
     "scripts",
     "tests",
     ".github",

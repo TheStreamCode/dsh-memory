@@ -4,6 +4,8 @@
 [![npm](https://img.shields.io/npm/v/@thestreamcode/dsh-memory)](https://www.npmjs.com/package/@thestreamcode/dsh-memory)
 [![License: MIT](https://img.shields.io/badge/license-MIT-4d6bfe.svg)](LICENSE)
 
+![Memory cover: a pixel-art whale with glowing memory nodes across its flank](assets/cover.webp)
+
 **Memory is an unofficial DeepSeek Harness plugin for a small, curated memory that survives between sessions.** It adds one `memory` tool, a bounded block of relevant notes as dynamic prompt context, and a minimal **Memory** page in the sidebar.
 
 It is deliberately not a transcript archive. Use session search for transcripts; use Memory for the handful of durable things worth carrying into every future conversation: preferences, confirmed facts, decisions, and lessons.
@@ -12,7 +14,7 @@ It is deliberately not a transcript archive. Use session search for transcripts;
 
 | | |
 | --- | --- |
-| Package | `@thestreamcode/dsh-memory` 1.1.1 |
+| Package | `@thestreamcode/dsh-memory` 1.1.2 |
 | Distribution | npm (`@thestreamcode/dsh-memory`), with GitHub and release tarball fallbacks |
 | Type | DeepSeek Harness Host + Client plugin bundle |
 | Verified with | DSH `0.3.0-rc.4` Desktop on Windows 11 |

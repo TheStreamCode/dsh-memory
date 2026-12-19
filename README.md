@@ -12,7 +12,7 @@ It is deliberately not a transcript archive. Use session search for transcripts;
 
 | | |
 | --- | --- |
-| Package | `@thestreamcode/dsh-memory` 1.1.0 |
+| Package | `@thestreamcode/dsh-memory` 1.1.1 |
 | Distribution | npm (`@thestreamcode/dsh-memory`), with GitHub and release tarball fallbacks |
 | Type | DeepSeek Harness Host + Client plugin bundle |
 | Verified with | DSH `0.3.0-rc.4` Desktop on Windows 11 |

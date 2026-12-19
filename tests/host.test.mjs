@@ -50,6 +50,12 @@ function makeHarness(config = {}, existing = {}) {
         return () => state.routes.delete(route.path)
       },
     },
+    get(name) {
+      if (name === 'workingDirectory') {
+        return { get(session) { return session?.effectiveCwd ?? session?.header?.cwd } }
+      }
+      return undefined
+    },
     effect(fn) {
       const dispose = fn()
       if (typeof dispose === 'function') state.disposed.push(dispose)
@@ -168,7 +174,10 @@ try {
   assert.deepEqual(response.payload, { ok: true, entries: [], limits: { maxEntriesPerScope: 5, maxTextChars: 120 } })
 
   const signal = new AbortController().signal
-  const exec = (cwd, id = 'session-aaa') => ({ agent: { id, session: { header: { cwd } } }, signal })
+  const exec = (cwd, id = 'session-aaa', effectiveCwd = cwd) => ({
+    agent: { id, session: { header: { cwd }, effectiveCwd } },
+    signal,
+  })
   const call = (args, cwd = wsA, id = 'session-aaa') => tool.execute(args, exec(cwd, id))
   const text = async (args, cwd = wsA, id = 'session-aaa') => (await call(args, cwd, id)).text
 
@@ -199,6 +208,17 @@ try {
   const injectedGlobalOnly = context.text({})
   assert.equal(injectedGlobalOnly.includes('Workspace notes'), false)
   assert.equal(injectedGlobalOnly.includes('Prefer Italian replies.'), true)
+
+  // a Host move of the Session changes the effective workspace even when the original header stays
+  const movedSession = { header: { cwd: wsA }, effectiveCwd: wsB }
+  const movedInjection = context.text({ session: movedSession })
+  assert.equal(movedInjection.includes('Use tabs for indentation.'), true, 'the new workspace notes are recalled')
+  assert.equal(movedInjection.includes('Keep the built-in HTTP fetch provider.'), false, 'the old workspace is not recalled')
+  const movedExec = { agent: { id: 'session-moved', session: movedSession }, signal }
+  const movedFetch = await tool.execute({ action: 'search', query: 'fetch' }, movedExec)
+  assert.match(movedFetch.text, /^No memories matched "fetch"/)
+  const movedTabs = await tool.execute({ action: 'search', query: 'tabs' }, movedExec)
+  assert.equal(movedTabs.text.includes('Use tabs for indentation.'), true)
 
   out = await text({ action: 'search', query: 'tabs' })
   assert.equal(out, 'No memories matched "tabs". Try fewer or different words; search checks keywords, not meaning.')

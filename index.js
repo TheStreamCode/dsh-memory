@@ -34,6 +34,26 @@ function boundedInt(value, fallback, min, max) {
   return number
 }
 
+/** Resolve the Session's committed working directory, with header fallback for older hosts. */
+function sessionDirectory(ctx, session) {
+  let workingDirectory
+  try {
+    workingDirectory = typeof ctx.get === 'function' ? ctx.get('workingDirectory') : undefined
+  } catch {
+    workingDirectory = undefined
+  }
+  if (session && workingDirectory && typeof workingDirectory.get === 'function') {
+    try {
+      const cwd = workingDirectory.get(session)
+      if (typeof cwd === 'string' && cwd.trim().length > 0) return cwd.trim()
+    } catch {
+      // Fall back to the recorded original directory.
+    }
+  }
+  const cwd = session?.header?.cwd
+  return typeof cwd === 'string' && cwd.trim().length > 0 ? cwd.trim() : undefined
+}
+
 function sendJson(res, status, payload, extraHeaders = {}) {
   if (res.writableEnded) return
   const body = JSON.stringify(payload)
@@ -110,11 +130,20 @@ export function apply(ctx, config = {}) {
     logger: ctx.logger,
   })
 
-  if (typeof ctx.tools.get === 'function' && ctx.tools.get(TOOL_NAME) !== undefined) {
+  let existingTool
+  try {
+    existingTool = typeof ctx.tools.get === 'function' ? ctx.tools.get(TOOL_NAME) : undefined
+  } catch (error) {
+    // A rootless lookup can fail before the registry is ready; registration below still tries.
+    ctx.logger?.warn?.(`dsh-memory: could not inspect tool "${TOOL_NAME}" (${error?.code ?? 'lookup-error'})`)
+  }
+  if (existingTool !== undefined) {
     ctx.logger?.warn?.(`dsh-memory: tool "${TOOL_NAME}" is already registered; skipping`)
   } else {
     try {
-      ctx.effect(() => ctx.tools.register(createMemoryTool(store)), 'dsh-memory: memory tool')
+      ctx.effect(() => ctx.tools.register(createMemoryTool(store, {
+        resolveCwd: (session) => sessionDirectory(ctx, session),
+      })), 'dsh-memory: memory tool')
     } catch (error) {
       ctx.logger?.warn?.(`dsh-memory: could not register tool "${TOOL_NAME}" (${error?.message ?? error})`)
     }
@@ -129,7 +158,7 @@ export function apply(ctx, config = {}) {
       // Saved text is literal data: never let it be parsed as a prompt variable.
       interpolate: false,
       required: true,
-      text: (assembly) => store.injection(assembly?.session?.header?.cwd, maxInjectedChars),
+      text: (assembly) => store.injection(sessionDirectory(ctx, assembly?.session), maxInjectedChars),
     }), 'dsh-memory: prompt context')
   }
 

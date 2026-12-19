@@ -1,6 +1,6 @@
 - insert:
     - id: dsh-memory
-      name: '@local/dsh-memory'
+      name: '@thestreamcode/dsh-memory'
       config:
         maxEntriesPerScope: 30
         maxTextChars: 400

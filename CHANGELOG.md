@@ -2,7 +2,7 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project uses [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [1.1.0] - 2026-12-19
 
 ### Added
 
@@ -14,6 +14,16 @@ All notable changes to this project are documented here. The format follows [Kee
 - The **Memory** page routes accept only the authenticated owner principal; non-owner Peers receive 403.
 - Documentation now states per-snapshot character limits and the lifetime of earlier context snapshots accurately.
 - The npm tarball includes the repository policy templates required by `npm run validate`, so the full check and test suite passes from the packed package.
+- The package is published as `@thestreamcode/dsh-memory` with public npm metadata, trusted-publish workflow and registry installation documentation.
+
+### Fixed
+
+- Recall and the memory tool now resolve the session's effective working directory, including a Host-committed move, instead of the original project path only.
+- Tool lookup tolerates an unavailable tool registry, and prompt-context copy no longer claims recall or a tool that the current configuration may not provide.
+
+### Security
+
+- SECURITY.md now discloses that earlier prompt-context snapshots can remain in DSH conversation history and summaries until compaction, even after a note is edited or forgotten.
 
 ## [1.0.0] - 2026-12-18
 

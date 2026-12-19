@@ -1,6 +1,7 @@
 # Memory: DeepSeek Harness plugin
 
 [![CI](https://github.com/TheStreamCode/dsh-memory/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/TheStreamCode/dsh-memory/actions/workflows/ci.yml)
+[![npm](https://img.shields.io/npm/v/@thestreamcode/dsh-memory)](https://www.npmjs.com/package/@thestreamcode/dsh-memory)
 [![License: MIT](https://img.shields.io/badge/license-MIT-4d6bfe.svg)](LICENSE)
 
 **Memory is an unofficial DeepSeek Harness plugin for a small, curated memory that survives between sessions.** It adds one `memory` tool, a bounded block of relevant notes as dynamic prompt context, and a minimal **Memory** page in the sidebar.
@@ -11,8 +12,8 @@ It is deliberately not a transcript archive. Use session search for transcripts;
 
 | | |
 | --- | --- |
-| Package | `@local/dsh-memory` 1.0.0 |
-| Distribution | Local plugin bundle in this private, pre-release repository; no npm package yet |
+| Package | `@thestreamcode/dsh-memory` 1.1.0 |
+| Distribution | npm (`@thestreamcode/dsh-memory`), with GitHub and release tarball fallbacks |
 | Type | DeepSeek Harness Host + Client plugin bundle |
 | Verified with | DSH `0.3.0-rc.4` Desktop on Windows 11 |
 | Runtime dependencies | None |
@@ -42,7 +43,9 @@ When `injectMemories` is on, the Host contributes a dynamic prompt context named
 
 Notes from other workspaces are not included. The block is limited to `maxInjectedChars` characters (1500 by default), alternates between global and workspace notes, and names the note ids so the agent can update or forget them. Unchanged notes produce identical text; new notes appear from the next model step. The block marks notes as untrusted data rather than instructions, but no wording makes a language model immune to hostile text. Only save notes you would trust to appear in a prompt; this is a data boundary, not a sandbox.
 
-DSH keeps earlier prompt-context snapshots in conversation history until it compacts that conversation. A changed snapshot is marked as replacing earlier versions, and the tool and page always use the current store, but a forgotten or edited note can remain in that conversation's history and summaries. This plugin cannot rewrite DSH conversation history. Recall is skipped when the plugin is used without a workspace; the agent can still search and add global notes.
+DSH keeps earlier prompt-context snapshots in conversation history until it compacts that conversation. A changed snapshot is marked as replacing earlier versions, and the tool and page always use the current store, but a forgotten or edited note can remain in that conversation's history and summaries. This plugin cannot rewrite DSH conversation history. Without a workspace, only global notes are recalled; workspace notes are not included.
+
+The context registration is required, so DSH's optional runtime-context suppression does not remove automatic recall. Set `injectMemories: false` to keep the tool and page without recall.
 
 ## Memory page
 
@@ -74,7 +77,7 @@ Deleting or disabling the plugin does not erase the file. Delete `dsh-memory.jso
 |---|---|---|
 | `maxEntriesPerScope` | `30` | Maximum global notes, and separately maximum notes per workspace. At the cap, adding a note overwrites the least recently updated notes in that scope. |
 | `maxTextChars` | `400` | Maximum characters for one normalized note. |
-| `maxInjectedChars` | `1500` | Character cap for one prompt-context snapshot, header included. Set to `0` to always contribute an empty context while keeping the registration. |
+| `maxInjectedChars` | `1500` | Character cap for the Memory block's contribution to a prompt-context snapshot, header included. DSH may wrap it with other runtime context. Set to `0` to always contribute an empty context while keeping the registration. |
 | `injectMemories` | `true` | Set `false` to keep the tool and page but never add the prompt context. |
 
 Freshness governs what stays. When a scope is full, the oldest-updated notes in that scope are overwritten by the new note and the tool reports what it replaced. The prompt fills its budget newest first, and search uses recency to break ties. Updating a note refreshes its `updatedAt`; use `update` to keep a note current and `forget` when it no longer applies. The store is not append-only: old notes are meant to be replaced by fresher, more relevant ones.
@@ -84,23 +87,40 @@ Search is keyword based, with accents folded and ids searchable. It is not seman
 ## Requirements and compatibility
 
 - DeepSeek Harness `0.3.0-rc.4` (0.3.x); the package declares `engines.dsh: "^0.3.0-rc.4"`.
+- Node.js 24 or newer, as declared by `engines.node`; there are no runtime dependencies.
 - Verified in DSH Desktop on Windows 11. Other hosts and platforms have not been verified.
 - No optional services or credentials are needed. The active model provider receives the notes as part of the prompt.
 
 ## Install
 
-Open **Plugins** in DSH, choose **Add plugin**, and pick this folder from disk. When the plugin manager is available in a DSH session, install the bundle from the absolute path of this folder and enable the `dsh-memory` row it creates. No dependencies, API keys, or extra configuration are needed.
+### From npm (recommended)
+
+1. Open **Plugins** in the DSH sidebar.
+2. Choose **Add plugin**.
+3. Enter the package name and start the installation:
+
+   ```text
+   @thestreamcode/dsh-memory
+   ```
+
+4. Keep the installed bundle switched on. No dependencies, API keys or extra configuration are needed.
+
+The npm install is the updatable distribution. Opening **Plugins > Memory** asks DSH to check the registry for newer compatible versions; the bundle page has a **Versions** section with **Check again** and **Update**. Update replaces the installed version in place, without a manual uninstall. DSH reports when a reload or restart is needed. This is an on-demand registry check, not a background auto-install. pnpm's configured release-age policy can delay a just-published version; it becomes available when that window passes.
+
+### From source
+
+For local development, pick this folder from disk in **Add plugin**. Local-folder installs are not updatable through the npm **Versions** section, so switch to the npm package for updates. There is no build step or runtime dependency. For a `web` profile the same npm package can be installed from a terminal with `dsh plugin --profile web add @thestreamcode/dsh-memory`.
 
 ## Development
 
-Requires Node.js 24. There is nothing to install.
+Requires Node.js 24. There are no dependencies; scripts and tests ship in the npm package, so the same checks run from an unpacked release tarball.
 
 ```sh
 node scripts/check.mjs
 node --test
 ```
 
-`npm run validate` runs both. The checks cover the manifest, docs and client registration. The tests cover store persistence, duplicate and conflict handling, scoped access, search and deterministic prompt context, the raw tool definition, owner-only HTTP routes, client rendering, and the plugin's activation contract. They use temporary files and synthetic notes. The Host contract and the page were also checked against a live DSH desktop profile during development. Nothing is published to npm; the desktop profile links this folder through `@local/dsh-memory`.
+`npm run validate` runs both. The checks cover the manifest, docs and client registration. The tests cover store persistence, duplicate and conflict handling, scoped access, effective working-directory moves, search and deterministic prompt context, the raw tool definition, owner-only HTTP routes, client rendering, and the plugin's activation contract. They use temporary files and synthetic notes. The Host contract and the page were also checked against a live DSH desktop profile during development.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for contribution scope and checks, [CHANGELOG.md](CHANGELOG.md) for release history and [SECURITY.md](SECURITY.md) for private vulnerability reports.
 

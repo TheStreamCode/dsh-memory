@@ -4,7 +4,7 @@ let captured = null
 globalThis.window = { __ModuleLoader__: { load(spec) { captured = spec } } }
 await import('../client.js')
 
-assert.equal(captured.id, '@local/dsh-memory')
+assert.equal(captured.id, '@thestreamcode/dsh-memory')
 
 // A minimal hooks shim: the top-level page receives the requested initial states,
 // nested components use their own defaults. No DOM is needed for this smoke test.

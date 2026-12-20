@@ -44,7 +44,7 @@ for (const [subpath, target] of Object.entries(pkg.exports)) {
 const requiredFiles = [
   'index.js', 'client.js', 'lib/store.js', 'lib/tool.js', 'cordis.patch.yml', 'icon.svg', 'locale/en.json',
   'README.md', 'LICENSE', 'CONTRIBUTING.md', 'SECURITY.md', 'CHANGELOG.md',
-  'scripts/check.mjs', 'tests/client.test.mjs', 'tests/host.test.mjs', 'tests/store.test.mjs',
+  'scripts/check.mjs', 'tests/client.test.mjs', 'tests/locale.test.mjs', 'tests/host.test.mjs', 'tests/store.test.mjs',
   '.github/workflows/ci.yml', '.github/workflows/publish.yml', '.github/ISSUE_TEMPLATE/bug_report.yml', '.github/pull_request_template.md',
 ]
 for (const file of requiredFiles) assert.ok(existsSync(path.join(ROOT, file)), `required file ${file}`)
@@ -90,6 +90,15 @@ assert.ok(client.includes("name: 'sidebar.panellist'"))
 assert.ok(client.includes("name: 'main'"))
 assert.ok(!/from ['"]@deepseek-ai\//.test(client), 'no direct Harness package imports')
 
+// Interface localization: one namespace, eight dictionaries, a declared slot locale.
+assert.ok(client.includes("const LOCALE_NS = 'dsh-memory'"))
+assert.ok(client.includes("inject: ['slots', 'locale']"))
+assert.ok(client.includes('locale.register(LOCALE_NS, MESSAGES)'))
+assert.ok(client.includes('locale: LOCALE_NS'))
+for (const id of ['zh', 'en', 'ja', 'es', 'fr', 'de', 'ru', 'pt']) {
+  assert.match(client, new RegExp(`^      ${id}: Object\\.freeze\\(\\{$`, 'm'), `client dictionary ${id}`)
+}
+
 const locale = JSON.parse(read('locale/en.json')).meta
 assert.equal(locale.title, 'Memory')
 assert.ok(locale.description.length > 40, 'plugin display description is present')
@@ -99,6 +108,8 @@ assert.match(readme, /^\[!\[CI\]\(https:\/\/github\.com\/TheStreamCode\/dsh-memo
 assert.match(readme, /^\[!\[License: MIT\]\(https:\/\/img\.shields\.io\/badge\/license-MIT-4d6bfe\.svg\)\]\(LICENSE\)$/m)
 for (const link of ['CONTRIBUTING.md', 'CHANGELOG.md', 'SECURITY.md']) assert.ok(readme.includes(link), `README links ${link}`)
 assert.match(readme, /unofficial community plugin/i)
+assert.ok(readme.includes('### Interface language'), 'README documents interface localization')
+assert.match(readme, /English, Chinese, Japanese, Spanish, French, German, Russian and Portuguese/)
 
 const workflow = read('.github/workflows/ci.yml')
 assert.match(workflow, /permissions:\s*\n\s+contents: read/)

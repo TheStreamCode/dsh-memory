@@ -4,16 +4,21 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+
+- Memory page copy, buttons, confirmations, counters, announcements and inline errors follow the DSH interface language. The Client registers a `dsh-memory` locale namespace with dictionaries for the eight shipped locales (English, Chinese, Japanese, Spanish, French, German, Russian and Portuguese); English is the fallback for missing keys and for a page rendered without the locale seat.
+
 ### Fixed
 
 - Automatic recall skips a note that does not fit in the remaining prompt budget instead of stopping that scope at the note and hiding older notes that still fit.
+- The prompt-context header and the `N more notes not shown` footer now describe that omission accurately: a skipped note can be newer than notes that are shown, because selection walks newest first and keeps the notes that fit.
 - Stored notes with timestamps outside the range the Date type can format no longer break the `memory` tool or the Memory page; loading falls back to a usable timestamp.
 - Storage loading ignores a UTF-8 BOM, saving and loading replace lone surrogates with U+FFFD, and missing short id prefixes return 404.
-- The Memory page formats dates in the browser's locale and time zone, exposes the character counter to assistive technology, and handles Escape from any control in the editor.
+- The Memory page formats dates with the active DSH interface locale and the browser time zone, so an English interface no longer shows a month name from the machine's OS locale; it also exposes the character counter to assistive technology and handles Escape from any control in the editor.
 
 ### Changed
 
-- README documents how to override the plugin configuration in `cordis.patch.yml`, the accepted setting ranges, Unicode normalization and how text length is counted, and the recall budget behavior.
+- README documents the interface languages and locale-aware dates, how to override the plugin configuration in `cordis.patch.yml`, the accepted setting ranges, Unicode normalization and how text length is counted, and the recall budget behavior.
 
 ## [1.1.2] - 2026-12-19
 

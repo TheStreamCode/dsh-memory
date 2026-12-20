@@ -22,6 +22,7 @@ It is deliberately not a transcript archive. Use session search for transcripts;
 | Storage | Local JSON under `$DSH_HOME/storages/dsh-memory.json` |
 | Automatic recall | Global notes plus current-workspace notes in a dynamic prompt context, capped at 1,500 characters per snapshot |
 | Saved notes | 30 per scope by default; newer notes replace the least recently updated ones |
+| Interface languages | English, Chinese, Japanese, Spanish, French, German, Russian and Portuguese, following the DSH interface language |
 
 ## What the agent can do
 
@@ -45,7 +46,7 @@ When `injectMemories` is on, the Host contributes a dynamic prompt context named
 
 Notes from other workspaces are not included. The block is limited to `maxInjectedChars` characters (1500 by default), alternates between global and workspace notes, and names the note ids so the agent can update or forget them. Unchanged notes produce identical text; new notes appear from the next model step. The block marks notes as untrusted data rather than instructions, but no wording makes a language model immune to hostile text. Only save notes you would trust to appear in a prompt; this is a data boundary, not a sandbox.
 
-If the next note in a scope does not fit the remaining budget, the injector skips it and tries older notes that do fit; it stops when no remaining note fits. A long note can therefore be omitted while shorter, older notes are still recalled.
+If the next note in a scope does not fit the remaining budget, the injector skips it and tries older notes that do fit; it stops when no remaining note fits. A long note can therefore be omitted while shorter, older notes are still recalled, so a note missing from the block is not necessarily older than the notes shown. The block's header says this, and its `N more notes not shown` footer warns that the omitted notes may be newer; `memory search` reaches them.
 
 DSH keeps earlier prompt-context snapshots in conversation history until it compacts that conversation. A changed snapshot is marked as replacing earlier versions, and the tool and page always use the current store, but a forgotten or edited note can remain in that conversation's history and summaries. This plugin cannot rewrite DSH conversation history. Without a workspace, only global notes are recalled; workspace notes are not included.
 
@@ -60,6 +61,12 @@ Open **Memory** from the sidebar. The page lists notes grouped by scope, with a 
 - delete a note after an inline confirmation.
 
 The page talks only to the plugin's authenticated routes, which accept the owner principal only. Non-owner Peers of the Host receive 403 from those routes. Notes saved by the agent in a workspace show up there too. New workspace notes are normally created by the agent while working in that workspace.
+
+### Interface language
+
+The page follows the DSH interface language (Settings > General > Language) for every visible string: headings, labels, buttons, confirmations, counters, empty states, announcements and error messages. Dictionaries cover the eight locales DSH ships (English, Chinese, Japanese, Spanish, French, German, Russian and Portuguese), and English is the fallback for anything untranslated.
+
+Dates are formatted with the active DSH locale, so an English interface no longer shows an Italian month on a machine whose OS locale differs. The time zone comes from the browser, never from a hardcoded zone, and a missing or unusable locale falls back to the browser locale and then to English.
 
 ## Storage and privacy
 
@@ -101,7 +108,7 @@ Set these values in the `dsh-memory` row of your profile's `cordis.patch.yml` (o
 
 Freshness governs what stays. When a scope is full, the oldest-updated notes in that scope are overwritten by the new note and the tool reports what it replaced. The prompt fills its budget newest first, and search uses recency to break ties. Updating a note refreshes its `updatedAt`; use `update` to keep a note current and `forget` when it no longer applies. The store is not append-only: old notes are meant to be replaced by fresher, more relevant ones.
 
-Search is keyword based, with accents folded and ids searchable. It is not semantic: add distinctive words to notes you want to find later, and use `search` before saving if you are unsure. The injector is intentionally small so the prompt stays predictable. It includes the most recently updated notes within the cap; use `memory search` to reach older ones.
+Search is keyword based, with accents folded and ids searchable. It is not semantic: add distinctive words to notes you want to find later, and use `search` before saving if you are unsure. The injector is intentionally small so the prompt stays predictable. It walks notes newest first and keeps those that fit the cap, so a recent note can be skipped when it does not fit while an older, shorter one is included; use `memory search` to reach the omitted notes.
 
 ## Requirements and compatibility
 
@@ -139,7 +146,7 @@ node scripts/check.mjs
 node --test
 ```
 
-`npm run validate` runs both. The checks cover the manifest, docs and client registration. The tests cover store persistence, duplicate and conflict handling, scoped access, effective working-directory moves, search and deterministic prompt context, the raw tool definition, owner-only HTTP routes, client rendering, and the plugin's activation contract. They use temporary files and synthetic notes. The Host contract and the page were also checked against a live DSH desktop profile during development.
+`npm run validate` runs both. The checks cover the manifest, docs and client registration. The tests cover store persistence, duplicate and conflict handling, scoped access, effective working-directory moves, search and deterministic prompt context, the raw tool definition, owner-only HTTP routes, client rendering, locale dictionary parity and locale-aware date formatting, and the plugin's activation contract. They use temporary files and synthetic notes. The Host contract and the page were also checked against a live DSH desktop profile during development.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for contribution scope and checks, [CHANGELOG.md](CHANGELOG.md) for release history and [SECURITY.md](SECURITY.md) for private vulnerability reports.
 
@@ -150,7 +157,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for contribution scope and checks, [CHANG
 | [`index.js`](index.js) | Host entry: tool, prompt context, owner-only authenticated routes |
 | [`lib/store.js`](lib/store.js) | JSON-backed store, validation, search, prompt context |
 | [`lib/tool.js`](lib/tool.js) | Raw DSH `memory` tool definition |
-| [`client.js`](client.js) | Memory page and sidebar icon |
+| [`client.js`](client.js) | Memory page, sidebar icon, and the eight locale dictionaries |
 | [`cordis.patch.yml`](cordis.patch.yml) | Bundle patch with default configuration |
 | [`locale/en.json`](locale/en.json) | Plugin page title and description |
 

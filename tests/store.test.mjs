@@ -112,6 +112,9 @@ try {
   // ---- injection: global + current workspace only, deterministic, bounded ----
   const injectedA = store.injection(wsA)
   assert.match(injectedA, /^## Long-term memory/)
+  // The header must describe prompt selection accurately: a skipped note can be newer than a shown one.
+  assert.match(injectedA, /when a scope is full, newer notes replace the oldest/)
+  assert.match(injectedA, /prompt budget can leave out recent notes that do not fit, so an omitted note is not necessarily older/)
   assert.match(injectedA, /Global notes/)
   assert.match(injectedA, /Workspace notes \(.*project-a\)/)
   assert.match(injectedA, /Prefer concise Italian replies\./)
@@ -283,6 +286,8 @@ try {
   assert.match(skippedBudget, /Small older global note\./, 'an older note that fits is still recalled')
   assert.equal(skippedBudget.includes('xxxx'), false, 'the note that cannot fit is left out')
   assert.match(skippedBudget, /1 more note not shown/)
+  // The older note is shown while the newer one that cannot fit is not, and the footer says so.
+  assert.match(skippedBudget, /1 more note not shown; they may be newer than the notes above\. Use the memory tool to search\.\)$/)
 
   // ---- missing ids are not-found, including short prefixes ----
   await assert.rejects(store.update('m-1', { text: 'x' }), (error) => error.code === 'not-found')

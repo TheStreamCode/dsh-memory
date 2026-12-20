@@ -45,10 +45,35 @@ const plugin = captured.factory((name) => {
   assert.equal(name, 'react')
   return React
 })
-assert.deepEqual(plugin.inject, ['slots'])
+assert.deepEqual(plugin.inject, ['slots', 'locale'])
 
 const registered = []
+let dictionaries = null
+const locale = {
+  register(namespace, dicts) {
+    assert.equal(namespace, 'dsh-memory')
+    dictionaries = dicts
+    return () => {}
+  },
+  bind(namespace) {
+    assert.equal(namespace, 'dsh-memory')
+    return translate
+  },
+  getSnapshot() {
+    return { active: 'en', locales: [], revision: 0 }
+  },
+}
+function translate(key, params) {
+  let template = dictionaries.en[key]
+  assert.equal(typeof template, 'string', `missing key ${key}`)
+  if (params !== null && params !== undefined) {
+    for (const [name, value] of Object.entries(params)) template = template.replaceAll(`{${name}}`, String(value))
+  }
+  return template
+}
 plugin.apply({
+  effect(fn) { fn(); return () => {} },
+  locale,
   slots: {
     inject(slotName, callback) { callback() },
     register(options, component) {
@@ -64,6 +89,7 @@ assert.equal(registered[0].options.order, 26)
 assert.equal(registered[0].options.label(), 'Memory')
 assert.equal(registered[1].options.name, 'main')
 assert.equal(registered[1].options.key, 'memory')
+assert.equal(registered[1].options.locale, 'dsh-memory')
 
 const icon = registered[0].component({ size: 18 })
 assert.equal(icon.type, 'svg')

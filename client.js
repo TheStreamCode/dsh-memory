@@ -7,7 +7,7 @@ window.__ModuleLoader__.load({
 
     const API_BASE = 'api/dsh-memory'
     const KINDS = ['preference', 'fact', 'decision', 'lesson']
-    const DEFAULT_LIMITS = { maxEntriesPerScope: 100, maxTextChars: 400 }
+    const DEFAULT_LIMITS = { maxEntriesPerScope: 30, maxTextChars: 400 }
 
     function apiUrl(endpoint) {
       try {
@@ -90,20 +90,24 @@ window.__ModuleLoader__.load({
     }
 
     function formatDate(milliseconds) {
+      const date = new Date(milliseconds)
+      if (Number.isNaN(date.getTime())) return 'Unknown date'
       try {
-        return new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Europe/Rome' }).format(new Date(milliseconds))
+        return new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', year: 'numeric' }).format(date)
       } catch {
-        return new Date(milliseconds).toISOString().slice(0, 10)
+        return date.toISOString().slice(0, 10)
       }
     }
 
     function formatDateTime(milliseconds) {
+      const date = new Date(milliseconds)
+      if (Number.isNaN(date.getTime())) return 'Unknown date'
       try {
-        return new Intl.DateTimeFormat('en-GB', {
-          day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Rome',
-        }).format(new Date(milliseconds))
+        return new Intl.DateTimeFormat(undefined, {
+          day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit',
+        }).format(date)
       } catch {
-        return new Date(milliseconds).toISOString()
+        return date.toISOString()
       }
     }
 
@@ -412,15 +416,17 @@ window.__ModuleLoader__.load({
         }
       }, [onCancel, saving])
 
-      return h('form', { className: 'dm-composer', onSubmit: submit, 'aria-label': 'New note' },
+      return h('form', { className: 'dm-composer', onSubmit: submit, onKeyDown, 'aria-label': 'New note' },
         h('textarea', {
           ref: areaRef,
           className: 'dm-textarea',
           value: text,
           onChange: (event) => setText(event.target.value),
-          onKeyDown,
           placeholder: 'A preference, decision or fact worth keeping\u2026',
           'aria-label': 'New note text',
+          'aria-describedby': 'dm-add-count',
+          autoComplete: 'off',
+          name: 'text',
           rows: 2,
           maxLength: maxChars,
           disabled: saving,
@@ -451,7 +457,7 @@ window.__ModuleLoader__.load({
               onChange: (event) => setWorkspace(event.target.value), 'aria-label': 'Workspace',
             }, workspaces.map((path) => h('option', { key: path, value: path, title: path }, workspaceName(path)))),
           ) : null,
-          h('span', { className: 'dm-counter', 'aria-hidden': true }, `${text.length} / ${maxChars}`),
+          h('span', { id: 'dm-add-count', className: 'dm-counter' }, `${text.length} / ${maxChars}`),
           h('div', { className: 'dm-form-actions' },
             h('button', { type: 'button', className: 'dm-secondary', onClick: onCancel, disabled: saving }, 'Cancel'),
             h('button', {
@@ -506,14 +512,16 @@ window.__ModuleLoader__.load({
         }
       }, [onCancel, saving])
 
-      return h('form', { className: 'dm-edit-row', onSubmit: submit, 'aria-label': `Edit note ${entry.id}` },
+      return h('form', { className: 'dm-edit-row', onSubmit: submit, onKeyDown, 'aria-label': `Edit note ${entry.id}` },
         h('textarea', {
           ref: areaRef,
           className: 'dm-edit-text',
           value: text,
           onChange: (event) => setText(event.target.value),
-          onKeyDown,
           'aria-label': 'Note text',
+          'aria-describedby': `dm-edit-count-${entry.id}`,
+          autoComplete: 'off',
+          name: 'text',
           rows: 3,
           maxLength: maxChars,
           disabled: saving,
@@ -526,7 +534,7 @@ window.__ModuleLoader__.load({
               onChange: (event) => setKind(event.target.value), 'aria-label': 'Kind',
             }, KINDS.map((value) => h('option', { key: value, value }, kindLabel(value)))),
           ),
-          h('span', { className: 'dm-counter', 'aria-hidden': true }, `${text.length} / ${maxChars}`),
+          h('span', { id: `dm-edit-count-${entry.id}`, className: 'dm-counter' }, `${text.length} / ${maxChars}`),
           h('div', { className: 'dm-form-actions' },
             h('button', { type: 'button', className: 'dm-secondary', onClick: onCancel, disabled: saving }, 'Cancel'),
             h('button', {

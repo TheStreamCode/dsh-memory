@@ -102,13 +102,27 @@ function state(entries, changes = {}) {
   return values
 }
 
-function render(values) {
+function renderTree(values) {
   override = values
   hookIndex = 0
   const tree = registered[1].component({})
   override = null
   hookIndex = 0
-  return JSON.stringify(tree)
+  return tree
+}
+
+function render(values) {
+  return JSON.stringify(renderTree(values))
+}
+
+function findNodes(node, predicate, found = []) {
+  if (Array.isArray(node)) {
+    for (const child of node) findNodes(child, predicate, found)
+  } else if (node && typeof node === 'object') {
+    if (predicate(node)) found.push(node)
+    findNodes(node.children, predicate, found)
+  }
+  return found
 }
 
 const loading = render(state([], { 2: true }))
@@ -178,5 +192,33 @@ const one = render(state([entryA]))
 assert.match(one, /1 note/)
 assert.equal(one.includes('2 notes'), false)
 assert.match(loaded, /"className":"dm-notice"/)
+
+// The character counter is exposed to assistive tech and referenced by its textarea.
+const addingTree = renderTree(state([entryA, entryB], { 4: true }))
+const addForm = findNodes(addingTree, (node) => node.type === 'form' && node.props.className === 'dm-composer')[0]
+const addTextArea = findNodes(addingTree, (node) => node.type === 'textarea' && node.props['aria-label'] === 'New note text')[0]
+assert.equal(addTextArea.props['aria-describedby'], 'dm-add-count')
+assert.equal(addTextArea.props.onKeyDown, undefined, 'Escape is handled at the form level')
+assert.ok(findNodes(addingTree, (node) => node.props.id === 'dm-add-count' && node.props.className === 'dm-counter').length === 1)
+assert.equal(findNodes(addingTree, (node) => node.props.id === 'dm-add-count')[0].props['aria-hidden'], undefined)
+let addEscapePrevented = false
+addForm.props.onKeyDown({ key: 'Escape', preventDefault() { addEscapePrevented = true } })
+assert.equal(addEscapePrevented, true)
+addForm.props.onKeyDown({ key: 'a', preventDefault() { throw new Error('non-Escape keys must pass through') } })
+
+const editingTree = renderTree(state([entryA, entryB], { 5: entryA.id }))
+const editForm = findNodes(editingTree, (node) => node.type === 'form' && node.props.className === 'dm-edit-row')[0]
+const editTextArea = findNodes(editingTree, (node) => node.type === 'textarea' && node.props['aria-label'] === 'Note text')[0]
+assert.equal(editTextArea.props['aria-describedby'], 'dm-edit-count-m-aaaaaaaa')
+assert.equal(editTextArea.props.onKeyDown, undefined)
+assert.equal(findNodes(editingTree, (node) => node.props.id === 'dm-edit-count-m-aaaaaaaa')[0].props['aria-hidden'], undefined)
+let editEscapePrevented = false
+editForm.props.onKeyDown({ key: 'Escape', preventDefault() { editEscapePrevented = true } })
+assert.equal(editEscapePrevented, true)
+
+// A malformed timestamp cannot take the whole page down.
+const badTime = render(state([{ ...entryA, createdAt: Number.MAX_VALUE, updatedAt: Number.MAX_VALUE }]))
+assert.match(badTime, /Updated Unknown date/)
+assert.match(badTime, /Last updated Unknown date/)
 
 console.log('memory client smoke test: all assertions passed')

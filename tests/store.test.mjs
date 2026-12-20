@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, writeFileSync, existsSync, readdirSync, rmSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, basename } from 'node:path'
 
@@ -135,6 +135,11 @@ try {
   // escaping braces are plain text because the prompt context disables interpolation
   await store.remember({ text: 'Template placeholder {{not_a_variable}} belongs to the user.', kind: 'fact', scope: 'global' })
   assert.equal(store.injection(wsA).includes('{{not_a_variable}}'), true)
+  const multiline = await store.remember({ text: 'Line one\n- fake note\n## heading', kind: 'fact', scope: 'global' })
+  assert.equal(multiline.entry.text, 'Line one - fake note ## heading', 'saved text cannot add prompt lines')
+  for (const line of store.injection(wsA).split('\n').filter((candidate) => candidate.startsWith('- ['))) {
+    assert.match(line, /^- \[m-[0-9a-f]{8}\] (preference|fact|decision|lesson): /, 'every prompt note line has the generated prefix')
+  }
 
   // ---- capacity: newer notes overwrite the least recently updated notes in that scope ----
   const globalsBefore = store.list().filter((entry) => entry.scope === 'global').sort((a, b) => a.updatedAt - b.updatedAt)
@@ -182,6 +187,24 @@ try {
   assert.equal(new Set(written.map((item) => item.entry.id)).size, 5)
   assert.equal(concurrent.list().length, 5)
   assert.equal(JSON.parse(readFileSync(concurrentFile, 'utf8')).entries.length, 5)
+  const dedupedConcurrent = await Promise.all([0, 1, 2, 3].map(() => concurrent.remember({ text: 'Concurrent note 0', scope: 'global' })))
+  assert.equal(dedupedConcurrent.filter((item) => item.duplicate).length, 4)
+  assert.equal(new Set(dedupedConcurrent.map((item) => item.entry.id)).size, 1)
+  assert.equal(concurrent.list().length, 5)
+
+  // A failed write leaves both the in-memory list and later writes usable.
+  const failedFile = join(dir, 'failed-write.json')
+  const failedStore = storeMod.createMemoryStore({ file: failedFile, maxTextChars: 80 })
+  await failedStore.remember({ text: 'Before the failure.', scope: 'global' })
+  rmSync(failedFile)
+  mkdirSync(failedFile)
+  await assert.rejects(failedStore.remember({ text: 'Never committed.', scope: 'global' }))
+  assert.deepEqual(failedStore.list().map((entry) => entry.text), ['Before the failure.'])
+  assert.equal(readdirSync(dir).some((name) => name.endsWith('.tmp')), false, 'failed writes clean their temporary file')
+  rmSync(failedFile, { recursive: true })
+  const recoveredWrite = await failedStore.remember({ text: 'After the failure.', scope: 'global' })
+  assert.equal(recoveredWrite.duplicate, false)
+  assert.deepEqual(failedStore.list().map((entry) => entry.text).sort(), ['After the failure.', 'Before the failure.'])
 
   // ---- corrupt and partially invalid files ----
   const badFile = join(dir, 'bad.json')
@@ -204,6 +227,66 @@ try {
   assert.equal(mixed.list()[0].text, 'Valid note')
   assert.ok(mixedWarnings.some((line) => line.includes('ignored 2 invalid')))
   assert.equal(readFileSync(mixedFile, 'utf8').includes('bogus'), true, 'load does not rewrite the file')
+
+  // ---- unicode input is well formed, a BOM is not corruption, timestamps stay usable ----
+  const surrogateFile = join(dir, 'surrogate.json')
+  const surrogateStore = storeMod.createMemoryStore({ file: surrogateFile, maxTextChars: 80 })
+  const surrogate = await surrogateStore.remember({ text: 'Bad \uD800 text', scope: 'global' })
+  assert.equal(surrogate.entry.text.includes('\uFFFD'), true, 'lone surrogates are replaced on save')
+  assert.equal(surrogate.entry.text.includes('\uD800'), false)
+  writeFileSync(surrogateFile, JSON.stringify({
+    version: 1,
+    entries: [{ id: 'm-33333333', text: 'Loaded \uD800 text', kind: 'fact', scope: 'global', workspace: null, createdAt: 1, updatedAt: 2, source: {} }],
+  }), 'utf8')
+  const loadedSurrogate = storeMod.createMemoryStore({ file: surrogateFile })
+  assert.equal(loadedSurrogate.list()[0].text, 'Loaded \uFFFD text')
+  const unicodeFile = join(dir, 'unicode.json')
+  const unicodeStore = storeMod.createMemoryStore({ file: unicodeFile, maxTextChars: 5 })
+  const composed = await unicodeStore.remember({ text: 'cafe\u0301', scope: 'global' })
+  assert.equal(composed.entry.text, 'caf\u00E9', 'decomposed text is stored in NFC')
+  await assert.rejects(unicodeStore.remember({ text: '\u{1F600}\u{1F600}\u{1F600}', scope: 'global' }), /6 characters/)
+
+  const bomFile = join(dir, 'bom.json')
+  writeFileSync(bomFile, `\uFEFF${JSON.stringify({
+    version: 1,
+    entries: [{ id: 'm-44444444', text: 'BOM note', kind: 'fact', scope: 'global', workspace: null, createdAt: 1, updatedAt: 2, source: {} }],
+  })}`, 'utf8')
+  const bomStore = storeMod.createMemoryStore({ file: bomFile })
+  assert.equal(bomStore.list().length, 1, 'a UTF-8 BOM does not quarantine the store')
+  assert.equal(bomStore.list()[0].text, 'BOM note')
+
+  const timestampFile = join(dir, 'timestamps.json')
+  writeFileSync(timestampFile, JSON.stringify({
+    version: 1,
+    entries: [{
+      id: 'm-55555555', text: 'Timestamp note', kind: 'fact', scope: 'global', workspace: null,
+      createdAt: 1e300, updatedAt: 1e300, source: {},
+    }],
+  }), 'utf8')
+  const timestampStore = storeMod.createMemoryStore({ file: timestampFile })
+  const timestampEntry = timestampStore.list()[0]
+  assert.ok(Number.isFinite(timestampEntry.updatedAt), 'an unusable timestamp falls back to a usable value')
+  assert.equal(Number.isNaN(new Date(timestampEntry.updatedAt).getTime()), false)
+  const timestampTool = (await import('../lib/tool.js')).createMemoryTool(timestampStore)
+  const timestampSearch = await timestampTool.execute({ action: 'search' }, { signal: new AbortController().signal })
+  assert.match(timestampSearch.text, /Timestamp note/)
+  assert.match(timestampSearch.text, /\(updated \d{4}-\d{2}-\d{2}\)$/)
+
+  // ---- a note that does not fit the remaining budget no longer blocks older notes ----
+  const skipFile = join(dir, 'injection-skip.json')
+  let skipClock = 1_800_000_000_000
+  const skipStore = storeMod.createMemoryStore({ file: skipFile, maxTextChars: 400, now: () => skipClock++ })
+  await skipStore.remember({ text: 'Small older global note.', scope: 'global' })
+  await skipStore.remember({ text: 'x'.repeat(400), scope: 'global' })
+  const skippedBudget = skipStore.injection(null, 600)
+  assert.ok(skippedBudget.length <= 600)
+  assert.match(skippedBudget, /Small older global note\./, 'an older note that fits is still recalled')
+  assert.equal(skippedBudget.includes('xxxx'), false, 'the note that cannot fit is left out')
+  assert.match(skippedBudget, /1 more note not shown/)
+
+  // ---- missing ids are not-found, including short prefixes ----
+  await assert.rejects(store.update('m-1', { text: 'x' }), (error) => error.code === 'not-found')
+  await assert.rejects(store.forget('zzz'), (error) => error.code === 'not-found')
 
   console.log('memory store tests: all assertions passed')
 } finally {

@@ -45,6 +45,8 @@ When `injectMemories` is on, the Host contributes a dynamic prompt context named
 
 Notes from other workspaces are not included. The block is limited to `maxInjectedChars` characters (1500 by default), alternates between global and workspace notes, and names the note ids so the agent can update or forget them. Unchanged notes produce identical text; new notes appear from the next model step. The block marks notes as untrusted data rather than instructions, but no wording makes a language model immune to hostile text. Only save notes you would trust to appear in a prompt; this is a data boundary, not a sandbox.
 
+If the next note in a scope does not fit the remaining budget, the injector skips it and tries older notes that do fit; it stops when no remaining note fits. A long note can therefore be omitted while shorter, older notes are still recalled.
+
 DSH keeps earlier prompt-context snapshots in conversation history until it compacts that conversation. A changed snapshot is marked as replacing earlier versions, and the tool and page always use the current store, but a forgotten or edited note can remain in that conversation's history and summaries. This plugin cannot rewrite DSH conversation history. Without a workspace, only global notes are recalled; workspace notes are not included.
 
 The context registration is required, so DSH's optional runtime-context suppression does not remove automatic recall. Set `injectMemories: false` to keep the tool and page without recall.
@@ -69,6 +71,8 @@ $DSH_HOME/storages/dsh-memory.json
 
 There is no database, telemetry, or external request. Every write is atomic: the new file is written to a temporary file and renamed into place, and the in-memory list changes only after the write succeeds. Writes are serialized within the Host process. If the file cannot be parsed, it is renamed to `dsh-memory.json.corrupt-<timestamp>.json` and memory starts empty rather than silently overwriting it.
 
+Text is normalized before it is stored: Unicode NFC, lone surrogates replaced with U+FFFD, runs of whitespace collapsed to one space, and the ends trimmed. `maxTextChars` counts UTF-16 code units in the normalized text, the same unit the page's character counter and textarea limit use; `maxInjectedChars` counts the same unit over the assembled block. A UTF-8 BOM at the start of the stored JSON file is ignored.
+
 The notes become part of the model prompt, so they are visible to the model provider just like the rest of the conversation. Never save credentials, API keys, or other secrets. The file stores only the text, kind, scope, timestamps, the workspace path, and the id of the saving session or the `ui` origin.
 
 Deleting or disabling the plugin does not erase the file. Delete `dsh-memory.json` if you want to remove all notes. This plugin is designed for a single DSH desktop profile; two DSH processes sharing the same `$DSH_HOME` are not synchronized.
@@ -81,6 +85,19 @@ Deleting or disabling the plugin does not erase the file. Delete `dsh-memory.jso
 | `maxTextChars` | `400` | Maximum characters for one normalized note. |
 | `maxInjectedChars` | `1500` | Character cap for the Memory block's contribution to a prompt-context snapshot, header included. DSH may wrap it with other runtime context. Set to `0` to always contribute an empty context while keeping the registration. |
 | `injectMemories` | `true` | Set `false` to keep the tool and page but never add the prompt context. |
+
+Set these values in the `dsh-memory` row of your profile's `cordis.patch.yml` (or the home-level `$DSH_HOME/cordis.patch.yml`). A later patch replaces the row's whole `config`, so restate every key:
+
+```yaml
+- id: dsh-memory
+  config:
+    maxEntriesPerScope: 30
+    maxTextChars: 400
+    maxInjectedChars: 1500
+    injectMemories: true
+```
+
+`maxEntriesPerScope` accepts an integer from 1 to 500, `maxTextChars` from 50 to 2000, and `maxInjectedChars` from 0 to 8000. Values outside those ranges and non-integers fall back to the default for that setting. There is no settings page for these values.
 
 Freshness governs what stays. When a scope is full, the oldest-updated notes in that scope are overwritten by the new note and the tool reports what it replaced. The prompt fills its budget newest first, and search uses recency to break ties. Updating a note refreshes its `updatedAt`; use `update` to keep a note current and `forget` when it no longer applies. The store is not append-only: old notes are meant to be replaced by fresher, more relevant ones.
 

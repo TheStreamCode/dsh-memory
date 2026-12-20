@@ -322,6 +322,12 @@ try {
   response = await apiRequest(state.base, '/entries/m-notfound', { method: 'PATCH', body: { text: 'x' } })
   assert.equal(response.status, 404)
   assert.equal(response.payload.error, 'not-found')
+  response = await apiRequest(state.base, '/entries/m-1', { method: 'PATCH', body: { text: 'x' } })
+  assert.equal(response.status, 404)
+  assert.equal(response.payload.error, 'not-found', 'a short id prefix is a missing note, not an invalid request')
+  response = await apiRequest(state.base, '/entries/zzz', { method: 'DELETE' })
+  assert.equal(response.status, 404)
+  assert.equal(response.payload.error, 'not-found')
   response = await apiRequest(state.base, `/entries/${metricId}`, { method: 'PATCH', body: {} })
   assert.equal(response.status, 400)
   response = await apiRequest(state.base, `/entries/${metricId}`, { method: 'PUT' })
@@ -332,6 +338,15 @@ try {
   assert.equal(response.payload.entry.id, coverageId)
   response = await apiRequest(state.base, `/entries/${coverageId}`, { method: 'DELETE' })
   assert.equal(response.status, 404)
+
+  // ---- request bodies are bounded before parsing ----
+  response = await apiRequest(state.base, '/entries', {
+    method: 'POST', raw: JSON.stringify({ text: 'x'.repeat(17 * 1024), scope: 'global' }),
+  })
+  assert.equal(response.status, 413)
+  assert.equal(response.payload.error, 'body-too-large')
+  response = await apiRequest(state.base)
+  assert.equal(response.payload.entries.some((entry) => entry.text.startsWith('xxxx')), false)
 
   // ---- tool update, forget, and scope boundaries after the HTTP mutations ----
   await assert.rejects(call({ action: 'update', id: noteA, text: 'changed' }, wsB), /not found in this workspace/)
@@ -388,6 +403,14 @@ try {
   assert.equal(collision.warns.some((line) => line.includes('already registered')), true)
   assert.equal(collision.contexts.size, 1)
   disposeHarness(collision)
+
+  // Out-of-range settings fall back to the documented defaults.
+  const clamped = makeHarness({ maxEntriesPerScope: 0, maxTextChars: 10, maxInjectedChars: 50000 })
+  await startServer(clamped)
+  const clampedList = await apiRequest(clamped.base)
+  assert.deepEqual(clampedList.payload.limits, { maxEntriesPerScope: 30, maxTextChars: 400 })
+  await stopServer(clamped)
+  disposeHarness(clamped)
 
   // ---- newest note overwrites the oldest in its scope, and the tool says which ----
   process.env.DSH_HOME = join(home, 'evict-home')

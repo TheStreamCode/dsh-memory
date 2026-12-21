@@ -12,6 +12,7 @@ let override = null
 let componentOverrides = null
 let hookIndex = 0
 const calls = []
+const stateUpdates = []
 
 const React = {
   createElement(type, props, ...children) {
@@ -21,7 +22,6 @@ const React = {
       const savedComponentOverrides = componentOverrides
       const savedIndex = hookIndex
       override = componentOverrides?.get(type.name) ?? null
-      componentOverrides = null
       hookIndex = 0
       const rendered = type({ ...(props ?? {}), children })
       override = savedOverride
@@ -33,10 +33,11 @@ const React = {
   },
   useState(initial) {
     const index = hookIndex++
+    const setter = (next) => { stateUpdates.push({ index, next }) }
     if (override !== null && index < override.length && override[index] !== undefined) {
-      return [override[index], () => {}]
+      return [override[index], setter]
     }
-    return [typeof initial === 'function' ? initial() : initial, () => {}]
+    return [typeof initial === 'function' ? initial() : initial, setter]
   },
   useEffect() {},
   useLayoutEffect() {},
@@ -284,6 +285,158 @@ assert.equal(findNodes(editingTree, (node) => node.props.id === 'dm-edit-count-m
 let editEscapePrevented = false
 editForm.props.onKeyDown({ key: 'Escape', preventDefault() { editEscapePrevented = true } })
 assert.equal(editEscapePrevented, true)
+
+// The edit form exposes Scope and Workspace, using registered DSH workspaces
+// alongside paths found in stored notes and falling back without the hook.
+const editWorkspaceTree = renderTree(state([entryA, entryB], { 5: entryB.id }), {
+  props: { useWorkspaces: (selector) => selector({ items: [registeredWorkspace] }) },
+})
+const editWorkspaceScope = findNodes(editWorkspaceTree,
+  (node) => node.type === 'select' && node.props['aria-label'] === 'Scope')[0]
+assert.ok(editWorkspaceScope, 'the Scope selector is shown when editing a workspace note')
+assert.equal(editWorkspaceScope.props.value, 'workspace')
+assert.deepEqual(
+  findNodes(editWorkspaceScope, (node) => node.type === 'option').map((node) => node.props.value),
+  ['global', 'workspace'],
+)
+const editWorkspaceSelect = findNodes(editWorkspaceTree,
+  (node) => node.type === 'select' && node.props['aria-label'] === 'Workspace')[0]
+assert.ok(editWorkspaceSelect, 'the Workspace selector is shown editing a workspace note')
+assert.equal(editWorkspaceSelect.props.value, entryB.workspace)
+assert.deepEqual(
+  findNodes(editWorkspaceSelect, (node) => node.type === 'option').map((node) => node.props.value),
+  [entryB.workspace, registeredWorkspace.path],
+)
+assert.deepEqual(
+  findNodes(editWorkspaceSelect, (node) => node.type === 'option').map((node) => node.children.join('')),
+  ['project-a', 'project-z'],
+)
+
+const editGlobalTree = renderTree(state([entryA], { 5: entryA.id }), {
+  props: { useWorkspaces: (selector) => selector({ items: [registeredWorkspace] }) },
+})
+const editGlobalScope = findNodes(editGlobalTree,
+  (node) => node.type === 'select' && node.props['aria-label'] === 'Scope')[0]
+assert.ok(editGlobalScope, 'the Scope selector is shown editing a global note when a workspace exists')
+assert.equal(editGlobalScope.props.value, 'global')
+assert.equal(
+  findNodes(editGlobalTree, (node) => node.type === 'select' && node.props['aria-label'] === 'Workspace').length,
+  0,
+  'the Workspace selector appears only in workspace scope',
+)
+
+const editNoWorkspaceTree = renderTree(state([entryA], { 5: entryA.id }))
+assert.equal(
+  findNodes(editNoWorkspaceTree, (node) => node.type === 'select' && node.props['aria-label'] === 'Scope').length,
+  0,
+  'no scope selector is offered without a workspace target',
+)
+
+// Saving from the edit form PATCHes text, kind and the selected scope/workspace.
+const requests = []
+const originalFetch = globalThis.fetch
+globalThis.fetch = async (url, init) => {
+  requests.push({
+    url: String(url),
+    method: init?.method,
+    body: init?.body === undefined ? undefined : JSON.parse(init.body),
+  })
+  return { ok: true, json: async () => ({ ok: true, entry: entryA }) }
+}
+try {
+  const movedGlobalTree = renderTree(state([entryA], { 5: entryA.id }), {
+    props: { useWorkspaces: (selector) => selector({ items: [registeredWorkspace] }) },
+    componentOverrides: new Map([['EditNote', [undefined, undefined, 'workspace', registeredWorkspace.path]]]),
+  })
+  const movedGlobalForm = findNodes(movedGlobalTree,
+    (node) => node.type === 'form' && node.props.className === 'dm-edit-row')[0]
+  assert.equal(
+    findNodes(movedGlobalTree, (node) => node.type === 'select' && node.props['aria-label'] === 'Workspace')[0].props.value,
+    registeredWorkspace.path,
+  )
+  assert.equal(
+    findNodes(movedGlobalTree, (node) => node.type === 'button' && node.props.type === 'submit')[0].props.disabled,
+    false,
+  )
+  await movedGlobalForm.props.onSubmit({ preventDefault() {} })
+  assert.equal(requests.length, 1)
+  assert.match(requests[0].url, /\/entries\/m-aaaaaaaa$/)
+  assert.equal(requests[0].method, 'PATCH')
+  assert.deepEqual(requests[0].body, {
+    text: entryA.text, kind: entryA.kind, scope: 'workspace', workspace: registeredWorkspace.path,
+  })
+
+  const promotedTree = renderTree(state([entryB], { 5: entryB.id }), {
+    props: { useWorkspaces: (selector) => selector({ items: [registeredWorkspace] }) },
+    componentOverrides: new Map([['EditNote', [undefined, undefined, 'global', undefined]]]),
+  })
+  const promotedForm = findNodes(promotedTree,
+    (node) => node.type === 'form' && node.props.className === 'dm-edit-row')[0]
+  assert.equal(
+    findNodes(promotedTree, (node) => node.type === 'select' && node.props['aria-label'] === 'Workspace').length,
+    0,
+    'switching to global hides the Workspace selector',
+  )
+  await promotedForm.props.onSubmit({ preventDefault() {} })
+  assert.equal(requests.length, 2)
+  assert.match(requests[1].url, /\/entries\/m-bbbbbbbb$/)
+  assert.deepEqual(requests[1].body, { text: entryB.text, kind: entryB.kind, scope: 'global' })
+
+  const retargetedTree = renderTree(state([entryB], { 5: entryB.id }), {
+    props: { useWorkspaces: (selector) => selector({ items: [registeredWorkspace] }) },
+    componentOverrides: new Map([['EditNote', [undefined, undefined, 'workspace', registeredWorkspace.path]]]),
+  })
+  const retargetedForm = findNodes(retargetedTree,
+    (node) => node.type === 'form' && node.props.className === 'dm-edit-row')[0]
+  await retargetedForm.props.onSubmit({ preventDefault() {} })
+  assert.equal(requests.length, 3)
+  assert.deepEqual(requests[2].body, {
+    text: entryB.text, kind: entryB.kind, scope: 'workspace', workspace: registeredWorkspace.path,
+  })
+} finally {
+  globalThis.fetch = originalFetch
+}
+
+// A rejected move to a full destination shows move-specific copy, not the add-note limit copy.
+const limitRequests = []
+globalThis.fetch = async (url, init) => {
+  limitRequests.push({ url: String(url), method: init?.method, body: JSON.parse(init.body) })
+  return {
+    ok: false,
+    status: 409,
+    json: async () => ({
+      ok: false,
+      error: 'limit',
+      message: 'The destination scope is full. Delete a note before moving this note.',
+    }),
+  }
+}
+try {
+  stateUpdates.length = 0
+  const fullDestinationTree = renderTree(state([entryB], { 5: entryB.id }), {
+    props: { useWorkspaces: (selector) => selector({ items: [registeredWorkspace] }) },
+    componentOverrides: new Map([['EditNote', [undefined, undefined, 'workspace', registeredWorkspace.path]]]),
+  })
+  const fullDestinationForm = findNodes(fullDestinationTree,
+    (node) => node.type === 'form' && node.props.className === 'dm-edit-row')[0]
+  await fullDestinationForm.props.onSubmit({ preventDefault() {} })
+  assert.equal(limitRequests.length, 1)
+  assert.match(limitRequests[0].url, /\/entries\/m-bbbbbbbb$/)
+  assert.equal(limitRequests[0].method, 'PATCH')
+  const errorUpdate = stateUpdates.filter((update) => update.index === 5).at(-1)
+  assert.deepEqual(errorUpdate?.next, { key: 'error.moveLimit' })
+  const fullErrorTree = renderTree(state([entryB], { 5: entryB.id }), {
+    props: { useWorkspaces: (selector) => selector({ items: [registeredWorkspace] }) },
+    componentOverrides: new Map([[
+      'EditNote', [undefined, undefined, 'workspace', registeredWorkspace.path, undefined, { key: 'error.moveLimit' }],
+    ]]),
+  })
+  const fullError = findNodes(fullErrorTree, (node) => node.props.className === 'dm-form-error')[0]
+  assert.deepEqual(fullError.children, ['The destination scope is full. Delete a note there before moving this note.'])
+  assert.equal(JSON.stringify(fullErrorTree).includes('before adding another'), false)
+} finally {
+  globalThis.fetch = originalFetch
+}
 
 // A malformed timestamp cannot take the whole page down.
 const badTime = render(state([{ ...entryA, createdAt: Number.MAX_VALUE, updatedAt: Number.MAX_VALUE }]))

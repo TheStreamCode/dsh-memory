@@ -117,6 +117,7 @@ window.__ModuleLoader__.load({
         'error.notFound': 'That note no longer exists. Reload the page.',
         'error.conflict': 'That note already exists. Edit the existing note instead.',
         'error.limit': 'This scope is full. Delete a note before adding another.',
+        'error.moveLimit': 'The destination scope is full. Delete a note there before moving this note.',
         'error.ownerOnly': 'The Memory page and its API are available only to the owner of this DSH Host.',
         'error.bodyTooLarge': 'The request is too large.',
         'error.storageError': 'Could not access the memory store. Try again.',
@@ -187,6 +188,7 @@ window.__ModuleLoader__.load({
         'error.notFound': '该笔记已不存在。请重新加载页面。',
         'error.conflict': '这条笔记已存在。请改为编辑已有笔记。',
         'error.limit': '该范围已满。请先删除一条笔记再添加。',
+        'error.moveLimit': '目标范围已满。请先删除目标范围中的一条笔记，再移动此笔记。',
         'error.ownerOnly': '记忆页面及其 API 仅对本 DSH 主机的所有者开放。',
         'error.bodyTooLarge': '请求内容过大。',
         'error.storageError': '无法访问记忆存储，请重试。',
@@ -257,6 +259,7 @@ window.__ModuleLoader__.load({
         'error.notFound': 'そのメモはすでにありません。ページを再読み込みしてください。',
         'error.conflict': '同じメモがすでにあります。既存のメモを編集してください。',
         'error.limit': 'この範囲は上限に達しています。追加する前にメモを削除してください。',
+        'error.moveLimit': '移動先の範囲がいっぱいです。このメモを移動する前に、移動先のメモを削除してください。',
         'error.ownerOnly': 'メモリーページとその API は、この DSH ホストの所有者だけが利用できます。',
         'error.bodyTooLarge': 'リクエストが大きすぎます。',
         'error.storageError': 'メモリーストアにアクセスできませんでした。もう一度お試しください。',
@@ -327,6 +330,7 @@ window.__ModuleLoader__.load({
         'error.notFound': 'Esa nota ya no existe. Recarga la página.',
         'error.conflict': 'Esa nota ya existe. Edita la nota existente.',
         'error.limit': 'Este ámbito está lleno. Elimina una nota antes de añadir otra.',
+        'error.moveLimit': 'El ámbito de destino está lleno. Elimina una nota allí antes de mover esta nota.',
         'error.ownerOnly': 'La página de Memoria y su API solo están disponibles para el propietario de este Host de DSH.',
         'error.bodyTooLarge': 'La solicitud es demasiado grande.',
         'error.storageError': 'No se pudo acceder al almacén de memoria. Inténtalo de nuevo.',
@@ -397,6 +401,7 @@ window.__ModuleLoader__.load({
         'error.notFound': 'Cette note n’existe plus. Rechargez la page.',
         'error.conflict': 'Cette note existe déjà. Modifiez la note existante.',
         'error.limit': 'Cette portée est pleine. Supprimez une note avant d’en ajouter une autre.',
+        'error.moveLimit': 'La portée de destination est pleine. Supprimez-y une note avant de déplacer cette note.',
         'error.ownerOnly': 'La page Mémoire et son API ne sont accessibles qu’au propriétaire de cet hôte DSH.',
         'error.bodyTooLarge': 'La requête est trop volumineuse.',
         'error.storageError': 'Impossible d’accéder au stockage de la mémoire. Réessayez.',
@@ -467,6 +472,7 @@ window.__ModuleLoader__.load({
         'error.notFound': 'Diese Notiz existiert nicht mehr. Laden Sie die Seite neu.',
         'error.conflict': 'Diese Notiz existiert bereits. Bearbeiten Sie stattdessen die vorhandene Notiz.',
         'error.limit': 'Dieser Bereich ist voll. Löschen Sie eine Notiz, bevor Sie eine neue hinzufügen.',
+        'error.moveLimit': 'Der Zielbereich ist voll. Löschen Sie dort eine Notiz, bevor Sie diese Notiz verschieben.',
         'error.ownerOnly': 'Die Gedächtnisseite und ihre API sind nur für den Eigentümer dieses DSH-Hosts verfügbar.',
         'error.bodyTooLarge': 'Die Anfrage ist zu groß.',
         'error.storageError': 'Auf den Gedächtnisspeicher konnte nicht zugegriffen werden. Versuchen Sie es erneut.',
@@ -537,6 +543,7 @@ window.__ModuleLoader__.load({
         'error.notFound': 'Такой заметки больше нет. Перезагрузите страницу.',
         'error.conflict': 'Такая заметка уже есть. Измените существующую заметку.',
         'error.limit': 'Эта область заполнена. Удалите заметку, прежде чем добавлять новую.',
+        'error.moveLimit': 'Целевая область заполнена. Удалите заметку в ней, прежде чем перемещать эту заметку.',
         'error.ownerOnly': 'Страница памяти и её API доступны только владельцу этого хоста DSH.',
         'error.bodyTooLarge': 'Запрос слишком большой.',
         'error.storageError': 'Не удалось получить доступ к хранилищу памяти. Повторите попытку.',
@@ -607,6 +614,7 @@ window.__ModuleLoader__.load({
         'error.notFound': 'Essa nota não existe mais. Recarregue a página.',
         'error.conflict': 'Essa nota já existe. Edite a nota existente.',
         'error.limit': 'Este escopo está cheio. Exclua uma nota antes de adicionar outra.',
+        'error.moveLimit': 'O escopo de destino está cheio. Exclua uma nota nele antes de mover esta nota.',
         'error.ownerOnly': 'A página Memória e sua API estão disponíveis apenas para o proprietário deste Host DSH.',
         'error.bodyTooLarge': 'A requisição é grande demais.',
         'error.storageError': 'Não foi possível acessar o armazenamento de memória. Tente novamente.',
@@ -799,6 +807,33 @@ window.__ModuleLoader__.load({
       if (typeof path !== 'string' || !path) return 'Workspace'
       const parts = path.split(/[\\/]+/).filter(Boolean)
       return parts.length > 0 ? parts[parts.length - 1] : path
+    }
+
+    /** Scope and Workspace selectors shared by the Add note and Edit note forms. */
+    function scopeWorkspaceFields({ t, scope, workspace, choices, disabled, onScopeChange, onWorkspaceChange }) {
+      if (choices.length === 0) return []
+      const fields = [
+        h('label', { className: 'dm-field' },
+          h('span', null, t('form.scope')),
+          h('select', {
+            className: 'dm-select', value: scope, disabled,
+            onChange: onScopeChange, 'aria-label': t('form.scope'),
+          },
+            h('option', { value: 'global' }, t('form.scope.global')),
+            h('option', { value: 'workspace' }, t('form.scope.workspace')),
+          ),
+        ),
+      ]
+      if (scope === 'workspace') {
+        fields.push(h('label', { className: 'dm-field' },
+          h('span', null, t('form.workspace')),
+          h('select', {
+            className: 'dm-select', value: workspace, disabled,
+            onChange: onWorkspaceChange, 'aria-label': t('form.workspace'),
+          }, choices.map((path) => h('option', { key: path, value: path, title: path }, workspaceName(path)))),
+        ))
+      }
+      return fields
     }
 
     function groupEntries(entries) {
@@ -1168,23 +1203,11 @@ window.__ModuleLoader__.load({
               onChange: (event) => setKind(event.target.value), 'aria-label': t('form.kind'),
             }, KINDS.map((value) => h('option', { key: value, value }, kindLabel(value, t)))),
           ),
-          workspaces.length > 0 ? h('label', { className: 'dm-field' },
-            h('span', null, t('form.scope')),
-            h('select', {
-              className: 'dm-select', value: scope, disabled: saving,
-              onChange: (event) => setScope(event.target.value), 'aria-label': t('form.scope'),
-            },
-              h('option', { value: 'global' }, t('form.scope.global')),
-              h('option', { value: 'workspace' }, t('form.scope.workspace')),
-            ),
-          ) : null,
-          scope === 'workspace' && workspaces.length > 0 ? h('label', { className: 'dm-field' },
-            h('span', null, t('form.workspace')),
-            h('select', {
-              className: 'dm-select', value: workspace, disabled: saving,
-              onChange: (event) => setWorkspace(event.target.value), 'aria-label': t('form.workspace'),
-            }, workspaces.map((path) => h('option', { key: path, value: path, title: path }, workspaceName(path)))),
-          ) : null,
+          ...scopeWorkspaceFields({
+            t, scope, workspace, choices: workspaces, disabled: saving,
+            onScopeChange: (event) => setScope(event.target.value),
+            onWorkspaceChange: (event) => setWorkspace(event.target.value),
+          }),
           h('span', { id: 'dm-add-count', className: 'dm-counter' }, t('form.counter', { count: text.length, max: maxChars })),
           h('div', { className: 'dm-form-actions' },
             h('button', { type: 'button', className: 'dm-secondary', onClick: onCancel, disabled: saving }, t('action.cancel')),
@@ -1198,19 +1221,41 @@ window.__ModuleLoader__.load({
       )
     }
 
-    function EditNote({ t, entry, limits, onSaved, onCancel }) {
+    function EditNote({ t, entry, limits, workspaces = [], onSaved, onCancel }) {
       const maxChars = limits?.maxTextChars ?? DEFAULT_LIMITS.maxTextChars
+      const initialScope = entry.scope === 'workspace' ? 'workspace' : 'global'
+      const initialWorkspace = typeof entry.workspace === 'string' ? entry.workspace : ''
       const [text, setText] = useState(entry.text)
       const [kind, setKind] = useState(entry.kind)
+      const [scope, setScope] = useState(initialScope)
+      const [workspace, setWorkspace] = useState(initialWorkspace || workspaces[0] || '')
       const [saving, setSaving] = useState(false)
       const [error, setError] = useState(null)
       const areaRef = useRef(null)
+
+      const choices = useMemo(() => {
+        if (initialWorkspace.length === 0 || workspaces.includes(initialWorkspace)) return workspaces
+        return [...workspaces, initialWorkspace].sort((a, b) => workspaceName(a).localeCompare(workspaceName(b)))
+      }, [initialWorkspace, workspaces])
 
       useEffect(() => {
         if (areaRef.current !== null) areaRef.current.focus()
       }, [])
 
-      const unchanged = cleanText(text) === entry.text && kind === entry.kind
+      useEffect(() => {
+        if (scope === 'workspace' && !workspace && choices.length > 0) setWorkspace(choices[0])
+      }, [choices, scope, workspace])
+
+      const onScopeChange = useCallback((event) => {
+        const next = event.target.value === 'workspace' ? 'workspace' : 'global'
+        setScope(next)
+        if (next === 'workspace' && !workspace && choices.length > 0) setWorkspace(choices[0])
+      }, [choices, workspace])
+
+      const scopeChanged = scope !== initialScope
+      const workspaceChanged = scope === 'workspace' && workspace !== initialWorkspace
+      const unchanged = cleanText(text) === entry.text && kind === entry.kind && !scopeChanged && !workspaceChanged
+      const missingWorkspace = scope === 'workspace' && !workspace
 
       const submit = useCallback(async (event) => {
         if (event) event.preventDefault()
@@ -1219,19 +1264,28 @@ window.__ModuleLoader__.load({
           setError({ key: 'error.emptyEdit' })
           return
         }
+        if (scope === 'workspace' && !workspace) {
+          setError({ key: 'error.invalid' })
+          return
+        }
         setSaving(true)
         setError(null)
         try {
           const payload = await apiRequest(`entries/${encodeURIComponent(entry.id)}`, {
             method: 'PATCH',
-            body: JSON.stringify({ text, kind }),
+            body: JSON.stringify({
+              text,
+              kind,
+              scope,
+              ...(scope === 'workspace' ? { workspace } : {}),
+            }),
           })
           onSaved(payload)
         } catch (requestError) {
-          setError(requestError)
+          setError(requestError?.code === 'limit' ? { key: 'error.moveLimit' } : requestError)
           setSaving(false)
         }
-      }, [entry.id, kind, onSaved, saving, text, unchanged])
+      }, [entry.id, kind, onSaved, saving, scope, text, unchanged, workspace])
 
       const onKeyDown = useCallback((event) => {
         if (event.key === 'Escape' && !saving) {
@@ -1262,12 +1316,17 @@ window.__ModuleLoader__.load({
               onChange: (event) => setKind(event.target.value), 'aria-label': t('form.kind'),
             }, KINDS.map((value) => h('option', { key: value, value }, kindLabel(value, t)))),
           ),
+          ...scopeWorkspaceFields({
+            t, scope, workspace, choices, disabled: saving,
+            onScopeChange,
+            onWorkspaceChange: (event) => setWorkspace(event.target.value),
+          }),
           h('span', { id: `dm-edit-count-${entry.id}`, className: 'dm-counter' }, t('form.counter', { count: text.length, max: maxChars })),
           h('div', { className: 'dm-form-actions' },
             h('button', { type: 'button', className: 'dm-secondary', onClick: onCancel, disabled: saving }, t('action.cancel')),
             h('button', {
               type: 'submit', className: 'dm-primary dm-small',
-              disabled: saving || unchanged || cleanText(text).length === 0,
+              disabled: saving || unchanged || missingWorkspace || cleanText(text).length === 0,
             }, saving ? t('action.saving') : t('action.save')),
           ),
         ),
@@ -1275,13 +1334,13 @@ window.__ModuleLoader__.load({
       )
     }
 
-    function NoteRow({ t, entry, editing, confirming, busy, error, limits, onEdit, onSaved, onCancelEdit, onAskDelete, onCancelDelete, onConfirmDelete, onRegisterEditButton }) {
+    function NoteRow({ t, entry, editing, confirming, busy, error, limits, workspaces = [], onEdit, onSaved, onCancelEdit, onAskDelete, onCancelDelete, onConfirmDelete, onRegisterEditButton }) {
       const cancelDeleteRef = useRef(null)
       useEffect(() => {
         if (confirming && cancelDeleteRef.current !== null) cancelDeleteRef.current.focus()
       }, [confirming])
       if (editing) {
-        return h(EditNote, { t, entry, limits, onSaved, onCancel: () => onCancelEdit(entry.id) })
+        return h(EditNote, { t, entry, limits, workspaces, onSaved, onCancel: () => onCancelEdit(entry.id) })
       }
       const text = entry.text
       const label = truncate(text, 56)
@@ -1550,6 +1609,7 @@ window.__ModuleLoader__.load({
               t,
               entry,
               limits,
+              workspaces,
               editing: editingId === entry.id,
               confirming: confirmId === entry.id,
               busy: deleting,

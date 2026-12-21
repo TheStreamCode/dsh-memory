@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+
+- The Memory page and `PATCH /api/dsh-memory/entries/:id` can move an existing note between Global and Workspace scopes or to another workspace. The edit form exposes Scope and Workspace selectors, matching the Add note form, and the API validates workspace paths and duplicate text in the destination scope while still accepting text/kind-only updates (issue #5). An explicit move into a full destination scope is rejected instead of evicting its notes, with localized error copy on the page.
+
 ### Fixed
 
 - The open Kind, Scope and Workspace lists on the Memory page now stay readable in the dark theme: the native select popup gets the theme's surface and text colors instead of white rows with light text (issue #1).

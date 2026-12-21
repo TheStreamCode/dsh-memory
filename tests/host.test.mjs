@@ -412,6 +412,128 @@ try {
   await stopServer(clamped)
   disposeHarness(clamped)
 
+  // ---- HTTP scope moves, validation and persistence ----
+  process.env.DSH_HOME = join(home, 'move-home')
+  let movedGlobalId
+  let movedWorkspaceId
+  let retargetedId
+  const movedRetargetPath = join(home, 'move-home', 'unregistered-project')
+  const moving = makeHarness({ maxEntriesPerScope: 10, maxTextChars: 120, injectMemories: false })
+  await startServer(moving)
+  try {
+    const createNote = async (body) => {
+      const created = await apiRequest(moving.base, '/entries', { method: 'POST', body })
+      assert.equal(created.status, 200)
+      return created.payload.entry
+    }
+    const movingGlobal = await createNote({ text: 'Move me to a workspace.', kind: 'fact', scope: 'global' })
+    movedGlobalId = movingGlobal.id
+    const movingWorkspace = await createNote({ text: 'Move me to global.', kind: 'decision', scope: 'workspace', workspace: wsA })
+    movedWorkspaceId = movingWorkspace.id
+    const movingRetarget = await createNote({ text: 'Move me to another workspace.', kind: 'lesson', scope: 'workspace', workspace: wsA })
+    retargetedId = movingRetarget.id
+
+    // invalid scope, workspace type, conflicting fields and missing workspace are rejected
+    response = await apiRequest(moving.base, `/entries/${movingGlobal.id}`, { method: 'PATCH', body: { scope: 'everything' } })
+    assert.equal(response.status, 400)
+    assert.equal(response.payload.error, 'invalid-scope')
+    response = await apiRequest(moving.base, `/entries/${movingGlobal.id}`, { method: 'PATCH', body: { scope: 'workspace', workspace: 7 } })
+    assert.equal(response.status, 400)
+    assert.equal(response.payload.error, 'invalid-workspace')
+    response = await apiRequest(moving.base, `/entries/${movingGlobal.id}`, { method: 'PATCH', body: { scope: 'global', workspace: wsB } })
+    assert.equal(response.status, 400)
+    assert.match(response.payload.message, /cannot have a workspace/)
+    response = await apiRequest(moving.base, `/entries/${movingGlobal.id}`, { method: 'PATCH', body: { scope: 'workspace' } })
+    assert.equal(response.status, 400)
+    assert.match(response.payload.message, /workspace path is required/)
+    response = await apiRequest(moving.base, `/entries/${movingGlobal.id}`, { method: 'PATCH', body: { scope: 'workspace', workspace: '   ' } })
+    assert.equal(response.status, 400)
+    response = await apiRequest(moving.base, `/entries/${movingRetarget.id}`, { method: 'PATCH', body: { workspace: '' } })
+    assert.equal(response.status, 400)
+    assert.match(response.payload.message, /workspace path is required/)
+    response = await apiRequest(moving.base, `/entries/${movingRetarget.id}`, { method: 'PATCH', body: { workspace: '   ' } })
+    assert.equal(response.status, 400)
+    assert.match(response.payload.message, /workspace path is required/)
+    response = await apiRequest(moving.base, `/entries/${movingRetarget.id}`, { method: 'PATCH', body: { scope: 'global', workspace: '' } })
+    assert.equal(response.status, 400)
+    assert.match(response.payload.message, /cannot have a workspace/)
+    response = await apiRequest(moving.base)
+    assert.equal(response.payload.entries.find((entry) => entry.id === movingGlobal.id).scope, 'global')
+    assert.equal(response.payload.entries.find((entry) => entry.id === movingRetarget.id).scope, 'workspace', 'empty workspace strings do not clear a workspace note')
+    assert.equal(response.payload.entries.find((entry) => entry.id === movingRetarget.id).workspace, wsA)
+
+    // global -> workspace
+    response = await apiRequest(moving.base, `/entries/${movingGlobal.id}`, { method: 'PATCH', body: { scope: 'workspace', workspace: wsB } })
+    assert.equal(response.status, 200)
+    assert.equal(response.payload.entry.scope, 'workspace')
+    assert.equal(response.payload.entry.workspace, wsB)
+    assert.equal(response.payload.entry.text, 'Move me to a workspace.')
+
+    // workspace -> global
+    response = await apiRequest(moving.base, `/entries/${movingWorkspace.id}`, { method: 'PATCH', body: { scope: 'global' } })
+    assert.equal(response.status, 200)
+    assert.equal(response.payload.entry.scope, 'global')
+    assert.equal(response.payload.entry.workspace, null)
+
+    // workspace -> workspace using only workspace, then a normalized unregistered path
+    response = await apiRequest(moving.base, `/entries/${movingRetarget.id}`, { method: 'PATCH', body: { workspace: wsB } })
+    assert.equal(response.status, 200)
+    assert.equal(response.payload.entry.scope, 'workspace')
+    assert.equal(response.payload.entry.workspace, wsB)
+    response = await apiRequest(moving.base, `/entries/${movingRetarget.id}`, { method: 'PATCH', body: { scope: 'workspace', workspace: `  ${movedRetargetPath}  ` } })
+    assert.equal(response.status, 200)
+    assert.equal(response.payload.entry.workspace, movedRetargetPath)
+
+    // text/kind-only patches keep working without touching scope
+    response = await apiRequest(moving.base, `/entries/${movingGlobal.id}`, { method: 'PATCH', body: { text: 'Updated workspace text.', kind: 'decision' } })
+    assert.equal(response.status, 200)
+    assert.equal(response.payload.entry.text, 'Updated workspace text.')
+    assert.equal(response.payload.entry.kind, 'decision')
+    assert.equal(response.payload.entry.scope, 'workspace')
+    assert.equal(response.payload.entry.workspace, wsB)
+
+    // duplicate text in the destination scope returns 409 and leaves both notes unchanged
+    const duplicateGlobal = await createNote({ text: 'Cross-scope duplicate.', kind: 'fact', scope: 'global' })
+    const duplicateWorkspace = await createNote({ text: 'CROSS-SCOPE DUPLICATE.', kind: 'fact', scope: 'workspace', workspace: wsA })
+    response = await apiRequest(moving.base, `/entries/${duplicateGlobal.id}`, { method: 'PATCH', body: { scope: 'workspace', workspace: wsA } })
+    assert.equal(response.status, 409)
+    assert.equal(response.payload.error, 'conflict')
+    response = await apiRequest(moving.base, `/entries/${duplicateWorkspace.id}`, { method: 'PATCH', body: { scope: 'global' } })
+    assert.equal(response.status, 409)
+    assert.equal(response.payload.error, 'conflict')
+    response = await apiRequest(moving.base)
+    assert.equal(response.payload.entries.find((entry) => entry.id === duplicateGlobal.id).scope, 'global')
+    assert.equal(response.payload.entries.find((entry) => entry.id === duplicateWorkspace.id).scope, 'workspace')
+
+    // a non-owner still cannot move notes
+    response = await apiRequest(moving.base, `/entries/${movingGlobal.id}`, { method: 'PATCH', principal: 'guest', body: { scope: 'global' } })
+    assert.equal(response.status, 403)
+    assert.equal(response.payload.error, 'owner-only')
+  } finally {
+    await stopServer(moving)
+    disposeHarness(moving)
+  }
+
+  const movingReloaded = makeHarness({ injectMemories: false })
+  await startServer(movingReloaded)
+  try {
+    response = await apiRequest(movingReloaded.base)
+    const reloadedMoved = response.payload.entries.find((entry) => entry.id === movedGlobalId)
+    assert.equal(reloadedMoved.scope, 'workspace')
+    assert.equal(reloadedMoved.workspace, wsB)
+    assert.equal(reloadedMoved.text, 'Updated workspace text.')
+    const reloadedPromoted = response.payload.entries.find((entry) => entry.id === movedWorkspaceId)
+    assert.equal(reloadedPromoted.scope, 'global')
+    assert.equal(reloadedPromoted.workspace, null)
+    const reloadedRetargeted = response.payload.entries.find((entry) => entry.id === retargetedId)
+    assert.equal(reloadedRetargeted.scope, 'workspace')
+    assert.equal(reloadedRetargeted.workspace, movedRetargetPath)
+  } finally {
+    await stopServer(movingReloaded)
+    disposeHarness(movingReloaded)
+    process.env.DSH_HOME = home
+  }
+
   // ---- newest note overwrites the oldest in its scope, and the tool says which ----
   process.env.DSH_HOME = join(home, 'evict-home')
   const eviction = makeHarness({ maxEntriesPerScope: 2, maxTextChars: 120, injectMemories: false })

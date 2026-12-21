@@ -6,6 +6,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- The open Kind, Scope and Workspace lists on the Memory page now stay readable in the dark theme: the native select popup gets the theme's surface and text colors instead of white rows with light text (issue #1).
 - The Memory page now offers the Workspace scope and lists DSH's registered workspaces even when the store has no workspace notes yet, so the first workspace note can be created from the page. Previously the Scope field appeared only after a workspace note already existed, and the Workspace list was built only from stored notes.
 
 ## [1.2.1] - 2026-12-20

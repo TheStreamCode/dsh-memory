@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project uses [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- The Memory page now offers the Workspace scope and lists DSH's registered workspaces even when the store has no workspace notes yet, so the first workspace note can be created from the page. Previously the Scope field appeared only after a workspace note already existed, and the Workspace list was built only from stored notes.
+
 ## [1.2.1] - 2026-12-20
 
 ### Changed

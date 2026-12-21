@@ -8,8 +8,17 @@ window.__ModuleLoader__.load({
     const API_BASE = 'api/dsh-memory'
     const KINDS = ['preference', 'fact', 'decision', 'lesson']
     const DEFAULT_LIMITS = { maxEntriesPerScope: 30, maxTextChars: 400 }
+    const NO_WORKSPACES = Object.freeze([])
     const LOCALE_NS = 'dsh-memory'
     const FALLBACK_LOCALE = 'en'
+
+    /** Select the registered DSH workspaces from the Workspace page's snapshot. */
+    const selectWorkspaceItems = (state) => Array.isArray(state?.items) ? state.items : NO_WORKSPACES
+
+    /** The page card can be rendered without a Workspace seat, for example in tests. */
+    function noWorkspaces() {
+      return NO_WORKSPACES
+    }
 
     /** Dictionary key for each stored note kind. */
     const KIND_KEYS = Object.freeze({
@@ -1327,6 +1336,10 @@ window.__ModuleLoader__.load({
 
     function MemoryPage(props) {
       const t = translatorOf(props)
+      const useRegisteredWorkspaces = typeof props.useWorkspaces === 'function'
+        ? props.useWorkspaces
+        : noWorkspaces
+      const registeredWorkspaces = useRegisteredWorkspaces(selectWorkspaceItems)
       const [entries, setEntries] = useState([])
       const [limits, setLimits] = useState(DEFAULT_LIMITS)
       const [loading, setLoading] = useState(true)
@@ -1382,13 +1395,18 @@ window.__ModuleLoader__.load({
 
       const workspaces = useMemo(() => {
         const seen = new Set()
+        for (const workspace of registeredWorkspaces) {
+          if (workspace && typeof workspace.path === 'string' && workspace.path.length > 0) {
+            seen.add(workspace.path)
+          }
+        }
         for (const entry of entries) {
           if (entry.scope === 'workspace' && typeof entry.workspace === 'string' && entry.workspace.length > 0) {
             seen.add(entry.workspace)
           }
         }
         return [...seen].sort((a, b) => workspaceName(a).localeCompare(workspaceName(b)))
-      }, [entries])
+      }, [entries, registeredWorkspaces])
 
       const activeWords = useMemo(() => filter.toLowerCase().split(/\s+/).filter(Boolean), [filter])
 

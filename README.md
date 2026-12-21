@@ -56,11 +56,11 @@ The context registration is required, so DSH's optional runtime-context suppress
 
 Open **Memory** from the sidebar. The page lists notes grouped by scope, with a text filter, a character count, and the note's kind and provenance (the session that saved it or the page). You can:
 
-- add a note, global or scoped to a workspace that already has a note;
+- add a note, global or scoped to a workspace; the Workspace list includes every workspace registered in DSH, so a workspace note can be created before that workspace has any notes;
 - edit its text or kind inline;
 - delete a note after an inline confirmation.
 
-The page talks only to the plugin's authenticated routes, which accept the owner principal only. Non-owner Peers of the Host receive 403 from those routes. Notes saved by the agent in a workspace show up there too. New workspace notes are normally created by the agent while working in that workspace.
+The page talks only to the plugin's authenticated routes, which accept the owner principal only. Non-owner Peers of the Host receive 403 from those routes. Notes saved by the agent in a workspace show up there too. Workspace notes can be created from the page or by the agent while working in that workspace.
 
 ### Interface language
 

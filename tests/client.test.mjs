@@ -9,6 +9,7 @@ assert.equal(captured.id, '@thestreamcode/dsh-memory')
 // A minimal hooks shim: the top-level page receives the requested initial states,
 // nested components use their own defaults. No DOM is needed for this smoke test.
 let override = null
+let componentOverrides = null
 let hookIndex = 0
 const calls = []
 
@@ -17,11 +18,14 @@ const React = {
     calls.push(type)
     if (typeof type === 'function') {
       const savedOverride = override
+      const savedComponentOverrides = componentOverrides
       const savedIndex = hookIndex
-      override = null
+      override = componentOverrides?.get(type.name) ?? null
+      componentOverrides = null
       hookIndex = 0
       const rendered = type({ ...(props ?? {}), children })
       override = savedOverride
+      componentOverrides = savedComponentOverrides
       hookIndex = savedIndex
       return rendered
     }
@@ -128,17 +132,19 @@ function state(entries, changes = {}) {
   return values
 }
 
-function renderTree(values) {
+function renderTree(values, options = {}) {
   override = values
+  componentOverrides = options.componentOverrides ?? null
   hookIndex = 0
-  const tree = registered[1].component({})
+  const tree = registered[1].component(options.props ?? {})
   override = null
+  componentOverrides = null
   hookIndex = 0
   return tree
 }
 
-function render(values) {
-  return JSON.stringify(renderTree(values))
+function render(values, options) {
+  return JSON.stringify(renderTree(values, options))
 }
 
 function findNodes(node, predicate, found = []) {
@@ -239,6 +245,35 @@ let addEscapePrevented = false
 addForm.props.onKeyDown({ key: 'Escape', preventDefault() { addEscapePrevented = true } })
 assert.equal(addEscapePrevented, true)
 addForm.props.onKeyDown({ key: 'a', preventDefault() { throw new Error('non-Escape keys must pass through') } })
+
+// Registered DSH workspaces are offered as scopes even before any workspace note
+// exists, so the page can create the first workspace-scoped note.
+const registeredWorkspace = {
+  workspaceId: 'workspace-1',
+  path: 'C:\\work\\project-z',
+  title: 'Project Z',
+  sessionIds: [],
+  createdAt: '2026-01-01T00:00:00.000Z',
+  updatedAt: '2026-01-01T00:00:00.000Z',
+}
+const registeredAddTree = renderTree(state([entryA], { 4: true }), {
+  props: { useWorkspaces: (selector) => selector({ items: [registeredWorkspace] }) },
+  componentOverrides: new Map([['AddNote', [undefined, undefined, 'workspace', registeredWorkspace.path]]]),
+})
+const registeredScope = findNodes(registeredAddTree,
+  (node) => node.type === 'select' && node.props['aria-label'] === 'Scope')[0]
+assert.ok(registeredScope, 'the Scope selector is shown when DSH has a registered workspace')
+assert.deepEqual(
+  findNodes(registeredScope, (node) => node.type === 'option').map((node) => node.props.value),
+  ['global', 'workspace'],
+)
+const registeredWorkspaceSelect = findNodes(registeredAddTree,
+  (node) => node.type === 'select' && node.props['aria-label'] === 'Workspace')[0]
+assert.ok(registeredWorkspaceSelect, 'the Workspace selector is shown for workspace scope')
+assert.equal(registeredWorkspaceSelect.props.value, registeredWorkspace.path)
+assert.ok(findNodes(registeredWorkspaceSelect,
+  (node) => node.type === 'option' && node.props.value === registeredWorkspace.path
+    && node.children.join('') === 'project-z').length === 1)
 
 const editingTree = renderTree(state([entryA, entryB], { 5: entryA.id }))
 const editForm = findNodes(editingTree, (node) => node.type === 'form' && node.props.className === 'dm-edit-row')[0]

@@ -224,6 +224,14 @@ try {
   await assert.rejects(moveStore.update(moveGlobal.entry.id, { scope: 'workspace', workspace: '   ' }, { allowAll: true }), /workspace path is required/)
   assert.equal(moveStore.list().find((entry) => entry.id === moveGlobal.entry.id).scope, 'global', 'failed moves leave the note untouched')
 
+  // only an explicit null workspace clears a workspace note; empty strings fail validation
+  await assert.rejects(moveStore.update(moveWorkspace.entry.id, { workspace: '' }, { cwd: wsA }), /workspace path is required/)
+  await assert.rejects(moveStore.update(moveWorkspace.entry.id, { workspace: '   ' }, { cwd: wsA }), /workspace path is required/)
+  assert.throws(() => moveStore.update(moveWorkspace.entry.id, { scope: 'global', workspace: '' }, { cwd: wsA }), /cannot have a workspace/)
+  assert.throws(() => moveStore.update(moveWorkspace.entry.id, { scope: 'global', workspace: '   ' }, { cwd: wsA }), /cannot have a workspace/)
+  assert.equal(moveStore.list().find((entry) => entry.id === moveWorkspace.entry.id).scope, 'workspace', 'an empty workspace string does not promote the note')
+  assert.equal(moveStore.list().find((entry) => entry.id === moveWorkspace.entry.id).workspace, wsA)
+
   // global -> workspace
   const movedToWorkspace = await moveStore.update(moveGlobal.entry.id, { scope: 'workspace', workspace: wsB }, { allowAll: true })
   assert.equal(movedToWorkspace.id, moveGlobal.entry.id)
@@ -273,8 +281,27 @@ try {
   assert.equal(moveStore.list().find((entry) => entry.id === dupWorkspace.entry.id).scope, 'workspace')
   const dupA = await moveStore.remember({ text: 'Workspace target duplicate.', kind: 'fact', scope: 'workspace', workspace: wsA })
   const dupB = await moveStore.remember({ text: 'workspace target duplicate.', kind: 'fact', scope: 'workspace', workspace: wsB })
-  await assert.rejects(moveStore.update(dupA.entry.id, { scope: 'workspace', workspace: wsB }, { cwd: wsA }), /already exists as memory/)
+  await assert.rejects(moveStore.update(dupA.entry.id, { scope: 'workspace', workspace: wsB }, { allowAll: true }), /already exists as memory/)
   assert.equal(moveStore.list().find((entry) => entry.id === dupA.entry.id).workspace, wsA)
+
+  // without allowAll, the destination must also be Global or the current workspace
+  const limitedGlobal = await moveStore.remember({ text: 'Limited global note to move.', kind: 'fact', scope: 'global' })
+  await assert.rejects(moveStore.update(limitedGlobal.entry.id, { scope: 'workspace', workspace: wsB }, { cwd: wsA }),
+    (error) => error.code === 'invalid' && /only move to Global or to the current workspace/.test(error.message))
+  assert.equal(moveStore.list().find((entry) => entry.id === limitedGlobal.entry.id).scope, 'global', 'a forbidden move leaves the note untouched')
+  const limitedWorkspace = await moveStore.remember({ text: 'Limited workspace note to move.', kind: 'fact', scope: 'workspace', workspace: wsA })
+  await assert.rejects(moveStore.update(limitedWorkspace.entry.id, { workspace: wsB }, { cwd: wsA }), /only move to Global or to the current workspace/)
+  await assert.rejects(moveStore.update(limitedWorkspace.entry.id, { scope: 'workspace', workspace: wsB }, { cwd: wsA }), /only move to Global or to the current workspace/)
+  assert.equal(moveStore.list().find((entry) => entry.id === limitedWorkspace.entry.id).workspace, wsA)
+  await assert.rejects(moveStore.update(limitedGlobal.entry.id, { scope: 'workspace', workspace: wsA }), /only move to Global or to the current workspace/, 'a move to a workspace requires the caller cwd')
+  const movedToCurrent = await moveStore.update(limitedGlobal.entry.id, { scope: 'workspace', workspace: wsA }, { cwd: wsA })
+  assert.equal(movedToCurrent.scope, 'workspace')
+  assert.equal(movedToCurrent.workspace, wsA)
+
+  const cleared = await moveStore.update(limitedWorkspace.entry.id, { workspace: null }, { cwd: wsA })
+  assert.equal(cleared.scope, 'global')
+  assert.equal(cleared.workspace, null, 'an explicit null workspace clears a workspace note')
+  await assert.rejects(moveStore.update(moveWorkspace.entry.id, { scope: 'workspace', workspace: null }, { allowAll: true }), /workspace path is required/)
 
   // access is checked against the note's current workspace before moving it
   const guarded = await moveStore.remember({ text: 'Guarded workspace note.', kind: 'fact', scope: 'workspace', workspace: wsA })

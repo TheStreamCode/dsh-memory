@@ -12,6 +12,7 @@ let override = null
 let componentOverrides = null
 let hookIndex = 0
 const calls = []
+const stateUpdates = []
 
 const React = {
   createElement(type, props, ...children) {
@@ -32,10 +33,11 @@ const React = {
   },
   useState(initial) {
     const index = hookIndex++
+    const setter = (next) => { stateUpdates.push({ index, next }) }
     if (override !== null && index < override.length && override[index] !== undefined) {
-      return [override[index], () => {}]
+      return [override[index], setter]
     }
-    return [typeof initial === 'function' ? initial() : initial, () => {}]
+    return [typeof initial === 'function' ? initial() : initial, setter]
   },
   useEffect() {},
   useLayoutEffect() {},
@@ -391,6 +393,47 @@ try {
   assert.deepEqual(requests[2].body, {
     text: entryB.text, kind: entryB.kind, scope: 'workspace', workspace: registeredWorkspace.path,
   })
+} finally {
+  globalThis.fetch = originalFetch
+}
+
+// A rejected move to a full destination shows move-specific copy, not the add-note limit copy.
+const limitRequests = []
+globalThis.fetch = async (url, init) => {
+  limitRequests.push({ url: String(url), method: init?.method, body: JSON.parse(init.body) })
+  return {
+    ok: false,
+    status: 409,
+    json: async () => ({
+      ok: false,
+      error: 'limit',
+      message: 'The destination scope is full. Delete a note before moving this note.',
+    }),
+  }
+}
+try {
+  stateUpdates.length = 0
+  const fullDestinationTree = renderTree(state([entryB], { 5: entryB.id }), {
+    props: { useWorkspaces: (selector) => selector({ items: [registeredWorkspace] }) },
+    componentOverrides: new Map([['EditNote', [undefined, undefined, 'workspace', registeredWorkspace.path]]]),
+  })
+  const fullDestinationForm = findNodes(fullDestinationTree,
+    (node) => node.type === 'form' && node.props.className === 'dm-edit-row')[0]
+  await fullDestinationForm.props.onSubmit({ preventDefault() {} })
+  assert.equal(limitRequests.length, 1)
+  assert.match(limitRequests[0].url, /\/entries\/m-bbbbbbbb$/)
+  assert.equal(limitRequests[0].method, 'PATCH')
+  const errorUpdate = stateUpdates.filter((update) => update.index === 5).at(-1)
+  assert.deepEqual(errorUpdate?.next, { key: 'error.moveLimit' })
+  const fullErrorTree = renderTree(state([entryB], { 5: entryB.id }), {
+    props: { useWorkspaces: (selector) => selector({ items: [registeredWorkspace] }) },
+    componentOverrides: new Map([[
+      'EditNote', [undefined, undefined, 'workspace', registeredWorkspace.path, undefined, { key: 'error.moveLimit' }],
+    ]]),
+  })
+  const fullError = findNodes(fullErrorTree, (node) => node.props.className === 'dm-form-error')[0]
+  assert.deepEqual(fullError.children, ['The destination scope is full. Delete a note there before moving this note.'])
+  assert.equal(JSON.stringify(fullErrorTree).includes('before adding another'), false)
 } finally {
   globalThis.fetch = originalFetch
 }

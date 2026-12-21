@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project uses [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- The open Kind, Scope and Workspace lists on the Memory page now stay readable in the dark theme: the native select popup gets the theme's surface and text colors instead of white rows with light text (issue #1).
+
 ## [1.2.1] - 2026-12-20
 
 ### Changed

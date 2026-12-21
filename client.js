@@ -972,9 +972,15 @@ window.__ModuleLoader__.load({
   border: 1px solid var(--dsw-alias-border-l1);
   border-radius: 8px;
   padding: 4px 6px;
-  background: transparent;
+  background: var(--dsw-alias-bg-layer-1);
   font-size: 12.5px;
   line-height: 1.3;
+}
+/* Native option rows are painted by the browser in a separate popup: a transparent
+   select leaves that popup white while the rows inherit the theme's light text. */
+.dm-select option {
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-primary);
 }
 .dm-counter { margin-left: auto; color: var(--dsw-alias-label-secondary); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .dm-form-actions { display: flex; align-items: center; gap: 6px; flex: none; }

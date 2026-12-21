@@ -156,6 +156,14 @@ assert.match(loading, /Loading memory/)
 assert.match(loading, /"aria-label":"Memory"/)
 assert.equal(calls.includes('style'), true)
 
+// Native select popups do not inherit the select's background; option rows need
+// their own themed colors so dark-theme text is readable in the open list.
+const styleTree = renderTree(state([]))
+const styleSheet = findNodes(styleTree, (node) => node.type === 'style')[0].children[0]
+assert.match(styleSheet, /\.dm-select \{[^}]*background: var\(--dsw-alias-bg-layer-1\)/)
+assert.match(styleSheet, /\.dm-select option \{[^}]*background: var\(--dsw-alias-bg-layer-1\)/)
+assert.match(styleSheet, /\.dm-select option \{[^}]*color: var\(--dsw-alias-label-primary\)/)
+
 const empty = render(state([]))
 assert.match(empty, /Nothing remembered yet\./)
 assert.match(empty, /0 notes/)

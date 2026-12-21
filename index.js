@@ -226,6 +226,20 @@ export function apply(ctx, config = {}) {
         const patch = {}
         if (Object.prototype.hasOwnProperty.call(body, 'text')) patch.text = body.text
         if (Object.prototype.hasOwnProperty.call(body, 'kind')) patch.kind = body.kind
+        if (Object.prototype.hasOwnProperty.call(body, 'scope')) {
+          if (body.scope !== 'global' && body.scope !== 'workspace') {
+            sendJson(res, 400, { ok: false, error: 'invalid-scope', message: 'scope must be "global" or "workspace".' })
+            return
+          }
+          patch.scope = body.scope
+        }
+        if (Object.prototype.hasOwnProperty.call(body, 'workspace')) {
+          if (body.workspace !== null && typeof body.workspace !== 'string') {
+            sendJson(res, 400, { ok: false, error: 'invalid-workspace', message: 'workspace must be a path string.' })
+            return
+          }
+          patch.workspace = body.workspace
+        }
         const entry = await store.update(id, patch, { allowAll: true })
         sendJson(res, 200, { ok: true, entry })
         return

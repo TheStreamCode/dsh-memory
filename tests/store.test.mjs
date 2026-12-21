@@ -209,6 +209,100 @@ try {
   assert.equal(recoveredWrite.duplicate, false)
   assert.deepEqual(failedStore.list().map((entry) => entry.text).sort(), ['After the failure.', 'Before the failure.'])
 
+  // ---- moving notes between scopes and workspaces ----
+  const moveFile = join(dir, 'move-scope.json')
+  const moveStore = storeMod.createMemoryStore({ file: moveFile, maxEntriesPerScope: 10, maxTextChars: 160, now })
+  const moveGlobal = await moveStore.remember({ text: 'Global scope note to move.', kind: 'fact', scope: 'global' })
+  const moveWorkspace = await moveStore.remember({ text: 'Workspace scope note to promote.', kind: 'decision', scope: 'workspace', workspace: wsA })
+  const moveMissing = await moveStore.remember({ text: 'Global note needing a workspace error.', kind: 'fact', scope: 'global' })
+
+  // validation runs before changing state
+  assert.throws(() => moveStore.update(moveGlobal.entry.id, { scope: 'all' }), /scope must be "global" or "workspace"/)
+  assert.throws(() => moveStore.update(moveGlobal.entry.id, { scope: 'workspace', workspace: 42 }), /workspace must be a path string/)
+  assert.throws(() => moveStore.update(moveGlobal.entry.id, { scope: 'global', workspace: wsB }), /cannot have a workspace/)
+  await assert.rejects(moveStore.update(moveGlobal.entry.id, { scope: 'workspace' }, { allowAll: true }), /workspace path is required/)
+  await assert.rejects(moveStore.update(moveGlobal.entry.id, { scope: 'workspace', workspace: '   ' }, { allowAll: true }), /workspace path is required/)
+  assert.equal(moveStore.list().find((entry) => entry.id === moveGlobal.entry.id).scope, 'global', 'failed moves leave the note untouched')
+
+  // global -> workspace
+  const movedToWorkspace = await moveStore.update(moveGlobal.entry.id, { scope: 'workspace', workspace: wsB }, { allowAll: true })
+  assert.equal(movedToWorkspace.id, moveGlobal.entry.id)
+  assert.equal(movedToWorkspace.scope, 'workspace')
+  assert.equal(movedToWorkspace.workspace, wsB)
+  assert.equal(movedToWorkspace.text, moveGlobal.entry.text)
+  assert.equal(movedToWorkspace.kind, 'fact')
+  assert.equal(movedToWorkspace.createdAt, moveGlobal.entry.createdAt)
+  assert.ok(movedToWorkspace.updatedAt > moveGlobal.entry.updatedAt)
+  assert.equal(moveStore.counts().global, 1)
+  assert.equal(moveStore.counts().workspace, 2)
+  assert.equal(moveStore.injection(wsB).includes('Global scope note to move.'), true)
+  assert.equal(moveStore.injection(wsA).includes('Global scope note to move.'), false)
+  assert.equal(moveStore.injection(null).includes('Global scope note to move.'), false)
+  assert.equal(moveStore.search({ cwd: wsB, scope: 'workspace' }).items.some((entry) => entry.id === moveGlobal.entry.id), true)
+
+  // workspace -> global
+  const promoted = await moveStore.update(moveWorkspace.entry.id, { scope: 'global' }, { cwd: wsA })
+  assert.equal(promoted.scope, 'global')
+  assert.equal(promoted.workspace, null)
+  assert.equal(moveStore.injection(null).includes('Workspace scope note to promote.'), true)
+  assert.equal(moveStore.search({ cwd: wsB, scope: 'global' }).items.some((entry) => entry.id === moveWorkspace.entry.id), true)
+
+  // workspace -> workspace, plus the workspace-only convenience and an unregistered valid path
+  const retargeted = await moveStore.update(movedToWorkspace.id, { workspace: wsA }, { allowAll: true })
+  assert.equal(retargeted.scope, 'workspace')
+  assert.equal(retargeted.workspace, wsA)
+  assert.equal(moveStore.injection(wsA).includes('Global scope note to move.'), true)
+  assert.equal(moveStore.injection(wsB).includes('Global scope note to move.'), false)
+  const backToGlobal = await moveStore.update(moveWorkspace.entry.id, { workspace: null }, { allowAll: true })
+  assert.equal(backToGlobal.scope, 'global')
+  assert.equal(backToGlobal.workspace, null)
+  const unregistered = join(dir, 'not-registered', 'project-c')
+  const normalized = await moveStore.update(moveMissing.entry.id, {
+    scope: 'workspace',
+    workspace: `  ${join(dir, 'not-registered', 'project-c', '..', 'project-c')}  `,
+  }, { allowAll: true })
+  assert.equal(normalized.scope, 'workspace')
+  assert.equal(normalized.workspace, unregistered, 'unregistered workspace paths are normalized and accepted')
+
+  // duplicate text in the destination scope is rejected and leaves the note in place
+  const dupGlobal = await moveStore.remember({ text: 'Duplicate text across scopes.', kind: 'fact', scope: 'global' })
+  const dupWorkspace = await moveStore.remember({ text: 'DUPLICATE TEXT ACROSS SCOPES.', kind: 'fact', scope: 'workspace', workspace: wsB })
+  await assert.rejects(moveStore.update(dupGlobal.entry.id, { scope: 'workspace', workspace: wsB }, { allowAll: true }), /already exists as memory/)
+  assert.equal(moveStore.list().find((entry) => entry.id === dupGlobal.entry.id).scope, 'global', 'conflicting move does not change the note')
+  await assert.rejects(moveStore.update(dupWorkspace.entry.id, { scope: 'global' }, { allowAll: true }), /already exists as memory/)
+  assert.equal(moveStore.list().find((entry) => entry.id === dupWorkspace.entry.id).scope, 'workspace')
+  const dupA = await moveStore.remember({ text: 'Workspace target duplicate.', kind: 'fact', scope: 'workspace', workspace: wsA })
+  const dupB = await moveStore.remember({ text: 'workspace target duplicate.', kind: 'fact', scope: 'workspace', workspace: wsB })
+  await assert.rejects(moveStore.update(dupA.entry.id, { scope: 'workspace', workspace: wsB }, { cwd: wsA }), /already exists as memory/)
+  assert.equal(moveStore.list().find((entry) => entry.id === dupA.entry.id).workspace, wsA)
+
+  // access is checked against the note's current workspace before moving it
+  const guarded = await moveStore.remember({ text: 'Guarded workspace note.', kind: 'fact', scope: 'workspace', workspace: wsA })
+  await assert.rejects(moveStore.update(guarded.entry.id, { scope: 'global' }, { cwd: wsB }), /not found in this workspace/)
+  assert.equal(moveStore.list().find((entry) => entry.id === guarded.entry.id).scope, 'workspace')
+
+  // a move cannot push the destination scope past maxEntriesPerScope
+  const fullFile = join(dir, 'full-scope-move.json')
+  const fullStore = storeMod.createMemoryStore({ file: fullFile, maxEntriesPerScope: 1, maxTextChars: 160, now })
+  const fullGlobal = await fullStore.remember({ text: 'Only global note.', kind: 'fact', scope: 'global' })
+  const fullWorkspace = await fullStore.remember({ text: 'Only workspace note.', kind: 'fact', scope: 'workspace', workspace: wsA })
+  await assert.rejects(fullStore.update(fullGlobal.entry.id, { scope: 'workspace', workspace: wsA }, { allowAll: true }), (error) => error.code === 'limit' && /destination scope is full/.test(error.message))
+  await assert.rejects(fullStore.update(fullWorkspace.entry.id, { scope: 'global' }, { allowAll: true }), (error) => error.code === 'limit')
+  assert.equal(fullStore.list().find((entry) => entry.id === fullGlobal.entry.id).scope, 'global')
+  assert.equal(fullStore.list().find((entry) => entry.id === fullWorkspace.entry.id).scope, 'workspace')
+
+  // scope moves persist to disk with the new grouping fields
+  const reloadedMove = storeMod.createMemoryStore({ file: moveFile, maxEntriesPerScope: 10, maxTextChars: 160 })
+  const persistedMove = reloadedMove.list()
+  assert.equal(persistedMove.find((entry) => entry.id === retargeted.id).scope, 'workspace')
+  assert.equal(persistedMove.find((entry) => entry.id === retargeted.id).workspace, wsA)
+  assert.equal(persistedMove.find((entry) => entry.id === promoted.id).scope, 'global')
+  assert.equal(persistedMove.find((entry) => entry.id === promoted.id).workspace, null)
+  assert.equal(persistedMove.find((entry) => entry.id === normalized.id).workspace, unregistered)
+  assert.equal(persistedMove.find((entry) => entry.id === dupGlobal.entry.id).scope, 'global')
+  assert.equal(reloadedMove.injection(wsA).includes('Global scope note to move.'), true)
+  assert.equal(reloadedMove.injection(null).includes('Workspace scope note to promote.'), true)
+
   // ---- corrupt and partially invalid files ----
   const badFile = join(dir, 'bad.json')
   writeFileSync(badFile, '{"version":1,"entries":[', 'utf8')

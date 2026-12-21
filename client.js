@@ -1198,19 +1198,41 @@ window.__ModuleLoader__.load({
       )
     }
 
-    function EditNote({ t, entry, limits, onSaved, onCancel }) {
+    function EditNote({ t, entry, limits, workspaces = [], onSaved, onCancel }) {
       const maxChars = limits?.maxTextChars ?? DEFAULT_LIMITS.maxTextChars
+      const initialScope = entry.scope === 'workspace' ? 'workspace' : 'global'
+      const initialWorkspace = typeof entry.workspace === 'string' ? entry.workspace : ''
       const [text, setText] = useState(entry.text)
       const [kind, setKind] = useState(entry.kind)
+      const [scope, setScope] = useState(initialScope)
+      const [workspace, setWorkspace] = useState(initialWorkspace || workspaces[0] || '')
       const [saving, setSaving] = useState(false)
       const [error, setError] = useState(null)
       const areaRef = useRef(null)
+
+      const choices = useMemo(() => {
+        if (initialWorkspace.length === 0 || workspaces.includes(initialWorkspace)) return workspaces
+        return [...workspaces, initialWorkspace].sort((a, b) => workspaceName(a).localeCompare(workspaceName(b)))
+      }, [initialWorkspace, workspaces])
 
       useEffect(() => {
         if (areaRef.current !== null) areaRef.current.focus()
       }, [])
 
-      const unchanged = cleanText(text) === entry.text && kind === entry.kind
+      useEffect(() => {
+        if (scope === 'workspace' && !workspace && choices.length > 0) setWorkspace(choices[0])
+      }, [choices, scope, workspace])
+
+      const onScopeChange = useCallback((event) => {
+        const next = event.target.value === 'workspace' ? 'workspace' : 'global'
+        setScope(next)
+        if (next === 'workspace' && !workspace && choices.length > 0) setWorkspace(choices[0])
+      }, [choices, workspace])
+
+      const scopeChanged = scope !== initialScope
+      const workspaceChanged = scope === 'workspace' && workspace !== initialWorkspace
+      const unchanged = cleanText(text) === entry.text && kind === entry.kind && !scopeChanged && !workspaceChanged
+      const missingWorkspace = scope === 'workspace' && !workspace
 
       const submit = useCallback(async (event) => {
         if (event) event.preventDefault()
@@ -1219,19 +1241,28 @@ window.__ModuleLoader__.load({
           setError({ key: 'error.emptyEdit' })
           return
         }
+        if (scope === 'workspace' && !workspace) {
+          setError({ key: 'error.invalid' })
+          return
+        }
         setSaving(true)
         setError(null)
         try {
           const payload = await apiRequest(`entries/${encodeURIComponent(entry.id)}`, {
             method: 'PATCH',
-            body: JSON.stringify({ text, kind }),
+            body: JSON.stringify({
+              text,
+              kind,
+              scope,
+              ...(scope === 'workspace' ? { workspace } : {}),
+            }),
           })
           onSaved(payload)
         } catch (requestError) {
           setError(requestError)
           setSaving(false)
         }
-      }, [entry.id, kind, onSaved, saving, text, unchanged])
+      }, [entry.id, kind, onSaved, saving, scope, text, unchanged, workspace])
 
       const onKeyDown = useCallback((event) => {
         if (event.key === 'Escape' && !saving) {
@@ -1262,12 +1293,29 @@ window.__ModuleLoader__.load({
               onChange: (event) => setKind(event.target.value), 'aria-label': t('form.kind'),
             }, KINDS.map((value) => h('option', { key: value, value }, kindLabel(value, t)))),
           ),
+          choices.length > 0 ? h('label', { className: 'dm-field' },
+            h('span', null, t('form.scope')),
+            h('select', {
+              className: 'dm-select', value: scope, disabled: saving,
+              onChange: onScopeChange, 'aria-label': t('form.scope'),
+            },
+              h('option', { value: 'global' }, t('form.scope.global')),
+              h('option', { value: 'workspace' }, t('form.scope.workspace')),
+            ),
+          ) : null,
+          scope === 'workspace' && choices.length > 0 ? h('label', { className: 'dm-field' },
+            h('span', null, t('form.workspace')),
+            h('select', {
+              className: 'dm-select', value: workspace, disabled: saving,
+              onChange: (event) => setWorkspace(event.target.value), 'aria-label': t('form.workspace'),
+            }, choices.map((path) => h('option', { key: path, value: path, title: path }, workspaceName(path)))),
+          ) : null,
           h('span', { id: `dm-edit-count-${entry.id}`, className: 'dm-counter' }, t('form.counter', { count: text.length, max: maxChars })),
           h('div', { className: 'dm-form-actions' },
             h('button', { type: 'button', className: 'dm-secondary', onClick: onCancel, disabled: saving }, t('action.cancel')),
             h('button', {
               type: 'submit', className: 'dm-primary dm-small',
-              disabled: saving || unchanged || cleanText(text).length === 0,
+              disabled: saving || unchanged || missingWorkspace || cleanText(text).length === 0,
             }, saving ? t('action.saving') : t('action.save')),
           ),
         ),
@@ -1275,13 +1323,13 @@ window.__ModuleLoader__.load({
       )
     }
 
-    function NoteRow({ t, entry, editing, confirming, busy, error, limits, onEdit, onSaved, onCancelEdit, onAskDelete, onCancelDelete, onConfirmDelete, onRegisterEditButton }) {
+    function NoteRow({ t, entry, editing, confirming, busy, error, limits, workspaces = [], onEdit, onSaved, onCancelEdit, onAskDelete, onCancelDelete, onConfirmDelete, onRegisterEditButton }) {
       const cancelDeleteRef = useRef(null)
       useEffect(() => {
         if (confirming && cancelDeleteRef.current !== null) cancelDeleteRef.current.focus()
       }, [confirming])
       if (editing) {
-        return h(EditNote, { t, entry, limits, onSaved, onCancel: () => onCancelEdit(entry.id) })
+        return h(EditNote, { t, entry, limits, workspaces, onSaved, onCancel: () => onCancelEdit(entry.id) })
       }
       const text = entry.text
       const label = truncate(text, 56)
@@ -1550,6 +1598,7 @@ window.__ModuleLoader__.load({
               t,
               entry,
               limits,
+              workspaces,
               editing: editingId === entry.id,
               confirming: confirmId === entry.id,
               busy: deleting,

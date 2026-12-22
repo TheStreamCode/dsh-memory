@@ -158,6 +158,10 @@ function findNodes(node, predicate, found = []) {
   return found
 }
 
+function workspaceCheckboxes(tree) {
+  return findNodes(tree, (node) => node.type === 'input' && node.props.type === 'checkbox')
+}
+
 const loading = render(state([], { 2: true }))
 assert.match(loading, /Loading memory/)
 assert.match(loading, /"aria-label":"Memory"/)
@@ -257,9 +261,22 @@ const registeredWorkspace = {
   createdAt: '2026-01-01T00:00:00.000Z',
   updatedAt: '2026-01-01T00:00:00.000Z',
 }
+const secondRegisteredWorkspace = {
+  workspaceId: 'workspace-2',
+  path: 'C:\\work\\project-b',
+  title: 'Project B',
+  sessionIds: [],
+  createdAt: '2026-01-01T00:00:00.000Z',
+  updatedAt: '2026-01-02T00:00:00.000Z',
+}
 const registeredAddTree = renderTree(state([entryA], { 4: true }), {
-  props: { useWorkspaces: (selector) => selector({ items: [registeredWorkspace] }) },
-  componentOverrides: new Map([['AddNote', [undefined, undefined, 'workspace', registeredWorkspace.path]]]),
+  props: {
+    useWorkspaces: (selector) => selector({ items: [registeredWorkspace, secondRegisteredWorkspace] }),
+  },
+  componentOverrides: new Map([[
+    'AddNote',
+    [undefined, undefined, 'workspace', [registeredWorkspace.path, secondRegisteredWorkspace.path]],
+  ]]),
 })
 const registeredScope = findNodes(registeredAddTree,
   (node) => node.type === 'select' && node.props['aria-label'] === 'Scope')[0]
@@ -268,13 +285,46 @@ assert.deepEqual(
   findNodes(registeredScope, (node) => node.type === 'option').map((node) => node.props.value),
   ['global', 'workspace'],
 )
-const registeredWorkspaceSelect = findNodes(registeredAddTree,
-  (node) => node.type === 'select' && node.props['aria-label'] === 'Workspace')[0]
-assert.ok(registeredWorkspaceSelect, 'the Workspace selector is shown for workspace scope')
-assert.equal(registeredWorkspaceSelect.props.value, registeredWorkspace.path)
-assert.ok(findNodes(registeredWorkspaceSelect,
-  (node) => node.type === 'option' && node.props.value === registeredWorkspace.path
-    && node.children.join('') === 'project-z').length === 1)
+const addWorkspaceGroup = findNodes(registeredAddTree,
+  (node) => node.props?.role === 'group' && node.props['aria-label'] === 'Workspaces')[0]
+assert.ok(addWorkspaceGroup, 'the Workspaces checkbox group is shown for workspace scope')
+const addWorkspaceCheckboxes = workspaceCheckboxes(addWorkspaceGroup)
+assert.deepEqual(addWorkspaceCheckboxes.map((node) => node.props.value),
+  [secondRegisteredWorkspace.path, registeredWorkspace.path])
+assert.deepEqual(addWorkspaceCheckboxes.map((node) => node.props.checked), [true, true])
+assert.ok(findNodes(addWorkspaceGroup,
+  (node) => node.type === 'span' && node.children.join('') === 'project-z').length === 1)
+assert.ok(findNodes(addWorkspaceGroup,
+  (node) => node.type === 'span' && node.children.join('') === 'project-b').length === 1)
+stateUpdates.length = 0
+addWorkspaceCheckboxes[0].props.onChange({ target: { checked: false } })
+const toggleUpdate = stateUpdates.filter((update) => update.index === 3).at(-1)
+assert.equal(typeof toggleUpdate?.next, 'function', 'unchecking a workspace updates the selection')
+assert.deepEqual(
+  toggleUpdate.next([registeredWorkspace.path, secondRegisteredWorkspace.path]),
+  [registeredWorkspace.path],
+)
+
+const multiEntry = {
+  id: 'm-cccccccc',
+  text: 'Use one shared lint configuration.',
+  kind: 'decision',
+  scope: 'workspace',
+  workspace: 'C:\\work\\project-a',
+  workspaces: ['C:\\work\\project-a', registeredWorkspace.path],
+  createdAt: 1766000004000,
+  updatedAt: 1766000005000,
+  source: { origin: 'ui' },
+}
+const multiTree = renderTree(state([multiEntry]))
+assert.equal(findNodes(multiTree, (node) => node.type === 'article' && node.props.className === 'dm-note').length, 1,
+  'a note targeting two workspaces is listed once')
+assert.ok(findNodes(multiTree,
+  (node) => node.type === 'section' && node.props['aria-label'] === 'Workspace project-a, project-z notes').length === 1)
+const multiGroupPath = findNodes(multiTree, (node) => node.props.className === 'dm-group-path')[0]
+assert.equal(multiGroupPath.props.title, 'C:\\work\\project-a, C:\\work\\project-z')
+assert.equal(multiGroupPath.children.join(''), 'C:\\work\\project-a, C:\\work\\project-z')
+assert.match(render(state([multiEntry, entryB], { 9: 'project-z' })), /Use one shared lint configuration\./)
 
 const editingTree = renderTree(state([entryA, entryB], { 5: entryA.id }))
 const editForm = findNodes(editingTree, (node) => node.type === 'form' && node.props.className === 'dm-edit-row')[0]
@@ -299,18 +349,23 @@ assert.deepEqual(
   findNodes(editWorkspaceScope, (node) => node.type === 'option').map((node) => node.props.value),
   ['global', 'workspace'],
 )
-const editWorkspaceSelect = findNodes(editWorkspaceTree,
-  (node) => node.type === 'select' && node.props['aria-label'] === 'Workspace')[0]
-assert.ok(editWorkspaceSelect, 'the Workspace selector is shown editing a workspace note')
-assert.equal(editWorkspaceSelect.props.value, entryB.workspace)
+const editWorkspaceCheckboxes = workspaceCheckboxes(editWorkspaceTree)
+assert.deepEqual(editWorkspaceCheckboxes.map((node) => node.props.value),
+  [entryB.workspace, registeredWorkspace.path])
+assert.deepEqual(editWorkspaceCheckboxes.map((node) => node.props.checked), [true, false])
 assert.deepEqual(
-  findNodes(editWorkspaceSelect, (node) => node.type === 'option').map((node) => node.props.value),
-  [entryB.workspace, registeredWorkspace.path],
-)
-assert.deepEqual(
-  findNodes(editWorkspaceSelect, (node) => node.type === 'option').map((node) => node.children.join('')),
+  findNodes(editWorkspaceTree,
+    (node) => node.props.className === 'dm-workspace-option'
+      && node.children.some((child) => child.type === 'span')).map((node) => node.children.at(-1).children.join('')),
   ['project-a', 'project-z'],
 )
+
+const editMultiTree = renderTree(state([multiEntry], { 5: multiEntry.id }), {
+  props: { useWorkspaces: (selector) => selector({ items: [registeredWorkspace] }) },
+})
+assert.deepEqual(workspaceCheckboxes(editMultiTree).map((node) => node.props.value),
+  [multiEntry.workspaces[0], registeredWorkspace.path])
+assert.deepEqual(workspaceCheckboxes(editMultiTree).map((node) => node.props.checked), [true, true])
 
 const editGlobalTree = renderTree(state([entryA], { 5: entryA.id }), {
   props: { useWorkspaces: (selector) => selector({ items: [registeredWorkspace] }) },
@@ -319,11 +374,7 @@ const editGlobalScope = findNodes(editGlobalTree,
   (node) => node.type === 'select' && node.props['aria-label'] === 'Scope')[0]
 assert.ok(editGlobalScope, 'the Scope selector is shown editing a global note when a workspace exists')
 assert.equal(editGlobalScope.props.value, 'global')
-assert.equal(
-  findNodes(editGlobalTree, (node) => node.type === 'select' && node.props['aria-label'] === 'Workspace').length,
-  0,
-  'the Workspace selector appears only in workspace scope',
-)
+assert.equal(workspaceCheckboxes(editGlobalTree).length, 0, 'the Workspace checkboxes appear only in workspace scope')
 
 const editNoWorkspaceTree = renderTree(state([entryA], { 5: entryA.id }))
 assert.equal(
@@ -346,14 +397,11 @@ globalThis.fetch = async (url, init) => {
 try {
   const movedGlobalTree = renderTree(state([entryA], { 5: entryA.id }), {
     props: { useWorkspaces: (selector) => selector({ items: [registeredWorkspace] }) },
-    componentOverrides: new Map([['EditNote', [undefined, undefined, 'workspace', registeredWorkspace.path]]]),
+    componentOverrides: new Map([['EditNote', [undefined, undefined, 'workspace', [registeredWorkspace.path]]]]),
   })
   const movedGlobalForm = findNodes(movedGlobalTree,
     (node) => node.type === 'form' && node.props.className === 'dm-edit-row')[0]
-  assert.equal(
-    findNodes(movedGlobalTree, (node) => node.type === 'select' && node.props['aria-label'] === 'Workspace')[0].props.value,
-    registeredWorkspace.path,
-  )
+  assert.deepEqual(workspaceCheckboxes(movedGlobalTree).map((node) => node.props.checked), [true])
   assert.equal(
     findNodes(movedGlobalTree, (node) => node.type === 'button' && node.props.type === 'submit')[0].props.disabled,
     false,
@@ -363,7 +411,7 @@ try {
   assert.match(requests[0].url, /\/entries\/m-aaaaaaaa$/)
   assert.equal(requests[0].method, 'PATCH')
   assert.deepEqual(requests[0].body, {
-    text: entryA.text, kind: entryA.kind, scope: 'workspace', workspace: registeredWorkspace.path,
+    text: entryA.text, kind: entryA.kind, scope: 'workspace', workspaces: [registeredWorkspace.path],
   })
 
   const promotedTree = renderTree(state([entryB], { 5: entryB.id }), {
@@ -372,11 +420,7 @@ try {
   })
   const promotedForm = findNodes(promotedTree,
     (node) => node.type === 'form' && node.props.className === 'dm-edit-row')[0]
-  assert.equal(
-    findNodes(promotedTree, (node) => node.type === 'select' && node.props['aria-label'] === 'Workspace').length,
-    0,
-    'switching to global hides the Workspace selector',
-  )
+  assert.equal(workspaceCheckboxes(promotedTree).length, 0, 'switching to global hides the Workspace checkboxes')
   await promotedForm.props.onSubmit({ preventDefault() {} })
   assert.equal(requests.length, 2)
   assert.match(requests[1].url, /\/entries\/m-bbbbbbbb$/)
@@ -384,14 +428,35 @@ try {
 
   const retargetedTree = renderTree(state([entryB], { 5: entryB.id }), {
     props: { useWorkspaces: (selector) => selector({ items: [registeredWorkspace] }) },
-    componentOverrides: new Map([['EditNote', [undefined, undefined, 'workspace', registeredWorkspace.path]]]),
+    componentOverrides: new Map([['EditNote', [undefined, undefined, 'workspace', [registeredWorkspace.path]]]]),
   })
   const retargetedForm = findNodes(retargetedTree,
     (node) => node.type === 'form' && node.props.className === 'dm-edit-row')[0]
   await retargetedForm.props.onSubmit({ preventDefault() {} })
   assert.equal(requests.length, 3)
   assert.deepEqual(requests[2].body, {
-    text: entryB.text, kind: entryB.kind, scope: 'workspace', workspace: registeredWorkspace.path,
+    text: entryB.text, kind: entryB.kind, scope: 'workspace', workspaces: [registeredWorkspace.path],
+  })
+
+  const multiAddTree = renderTree(state([entryA], { 4: true }), {
+    props: {
+      useWorkspaces: (selector) => selector({ items: [registeredWorkspace, secondRegisteredWorkspace] }),
+    },
+    componentOverrides: new Map([[
+      'AddNote',
+      ['Shared workflow rule.', undefined, 'workspace', [registeredWorkspace.path, secondRegisteredWorkspace.path]],
+    ]]),
+  })
+  const multiAddForm = findNodes(multiAddTree,
+    (node) => node.type === 'form' && node.props.className === 'dm-composer')[0]
+  await multiAddForm.props.onSubmit({ preventDefault() {} })
+  assert.equal(requests.length, 4)
+  assert.equal(requests[3].method, 'POST')
+  assert.deepEqual(requests[3].body, {
+    text: 'Shared workflow rule.',
+    kind: 'fact',
+    scope: 'workspace',
+    workspaces: [registeredWorkspace.path, secondRegisteredWorkspace.path],
   })
 } finally {
   globalThis.fetch = originalFetch
@@ -415,7 +480,7 @@ try {
   stateUpdates.length = 0
   const fullDestinationTree = renderTree(state([entryB], { 5: entryB.id }), {
     props: { useWorkspaces: (selector) => selector({ items: [registeredWorkspace] }) },
-    componentOverrides: new Map([['EditNote', [undefined, undefined, 'workspace', registeredWorkspace.path]]]),
+    componentOverrides: new Map([['EditNote', [undefined, undefined, 'workspace', [registeredWorkspace.path]]]]),
   })
   const fullDestinationForm = findNodes(fullDestinationTree,
     (node) => node.type === 'form' && node.props.className === 'dm-edit-row')[0]
@@ -428,7 +493,7 @@ try {
   const fullErrorTree = renderTree(state([entryB], { 5: entryB.id }), {
     props: { useWorkspaces: (selector) => selector({ items: [registeredWorkspace] }) },
     componentOverrides: new Map([[
-      'EditNote', [undefined, undefined, 'workspace', registeredWorkspace.path, undefined, { key: 'error.moveLimit' }],
+      'EditNote', [undefined, undefined, 'workspace', [registeredWorkspace.path], undefined, { key: 'error.moveLimit' }],
     ]]),
   })
   const fullError = findNodes(fullErrorTree, (node) => node.props.className === 'dm-form-error')[0]

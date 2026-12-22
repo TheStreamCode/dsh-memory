@@ -201,11 +201,23 @@ export function apply(ctx, config = {}) {
           sendJson(res, 400, { ok: false, error: 'invalid-workspace', message: 'workspace must be a path string.' })
           return
         }
+        if (body.workspaces !== undefined) {
+          if (!Array.isArray(body.workspaces) || body.workspaces.some((workspace) => typeof workspace !== 'string')) {
+            sendJson(res, 400, { ok: false, error: 'invalid-workspace', message: 'workspaces must be an array of path strings.' })
+            return
+          }
+          if (body.workspace !== undefined) {
+            sendJson(res, 400, { ok: false, error: 'invalid-workspace', message: 'Provide either workspace or workspaces, not both.' })
+            return
+          }
+        }
         const result = await store.remember({
           text: body.text,
           kind: body.kind ?? 'fact',
           scope,
-          workspace: scope === 'workspace' ? body.workspace : null,
+          ...(scope === 'workspace'
+            ? (body.workspaces !== undefined ? { workspaces: body.workspaces } : { workspace: body.workspace })
+            : {}),
           source: { origin: 'ui' },
         })
         sendJson(res, 200, { ok: true, entry: result.entry, duplicate: result.duplicate })
@@ -239,6 +251,19 @@ export function apply(ctx, config = {}) {
             return
           }
           patch.workspace = body.workspace
+        }
+        if (Object.prototype.hasOwnProperty.call(body, 'workspaces')) {
+          if (body.workspaces !== null
+            && (!Array.isArray(body.workspaces) || body.workspaces.some((workspace) => typeof workspace !== 'string'))) {
+            sendJson(res, 400, { ok: false, error: 'invalid-workspace', message: 'workspaces must be an array of path strings.' })
+            return
+          }
+          patch.workspaces = body.workspaces
+        }
+        if (Object.prototype.hasOwnProperty.call(patch, 'workspace')
+          && Object.prototype.hasOwnProperty.call(patch, 'workspaces')) {
+          sendJson(res, 400, { ok: false, error: 'invalid-workspace', message: 'Provide either workspace or workspaces, not both.' })
+          return
         }
         const entry = await store.update(id, patch, { allowAll: true })
         sendJson(res, 200, { ok: true, entry })

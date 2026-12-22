@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project uses [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- Workspace-scoped notes can target several workspaces at once (issue #7). The Memory page's Add note and Edit note forms use a checkbox list of workspaces, and a multi-workspace note is recalled, searchable, editable, and forgettable from any of its target workspaces while appearing once in a group headed by all of its targets. The store and HTTP API accept a `workspaces` array, keep the legacy `workspace` field as the first target, and load existing single-workspace files without migration. Duplicate detection and `maxEntriesPerScope` apply to the exact target set.
+
 ## [1.3.0] - 2026-12-21
 
 ### Added

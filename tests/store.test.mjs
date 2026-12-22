@@ -330,6 +330,114 @@ try {
   assert.equal(reloadedMove.injection(wsA).includes('Global scope note to move.'), true)
   assert.equal(reloadedMove.injection(null).includes('Workspace scope note to promote.'), true)
 
+  // ---- multi-workspace notes ----
+  const wsC = join(dir, 'project-c')
+  const multiFile = join(dir, 'multi-workspace.json')
+  const multiStore = storeMod.createMemoryStore({ file: multiFile, maxEntriesPerScope: 2, maxTextChars: 120, now })
+  const shared = await multiStore.remember({
+    text: 'Share the lint configuration.',
+    kind: 'decision',
+    scope: 'workspace',
+    workspaces: [`  ${wsB}  `, wsA, wsB],
+  })
+  assert.deepEqual(shared.entry.workspaces, [wsA, wsB], 'targets are normalized, de-duplicated and sorted')
+  assert.equal(shared.entry.workspace, wsA, 'the first target remains available as the legacy workspace field')
+  const sharedDuplicate = await multiStore.remember({
+    text: 'share the lint configuration.',
+    scope: 'workspace',
+    workspaces: [wsB, wsA],
+  })
+  assert.equal(sharedDuplicate.duplicate, true)
+  assert.equal(sharedDuplicate.entry.id, shared.entry.id)
+  const sameTextOneTarget = await multiStore.remember({
+    text: 'Share the lint configuration.',
+    scope: 'workspace',
+    workspaces: [wsA],
+  })
+  assert.equal(sameTextOneTarget.duplicate, false, 'a different workspace target set is a different scope')
+  const onlyA = await multiStore.remember({ text: 'Only project A.', scope: 'workspace', workspaces: [wsA] })
+  assert.equal(onlyA.duplicate, false)
+
+  // every target workspace recalls and can reach the note; other workspaces cannot
+  assert.match(multiStore.injection(wsA), /Share the lint configuration\./)
+  assert.match(multiStore.injection(wsB), /Share the lint configuration\./)
+  assert.equal(multiStore.injection(wsC).includes('Share the lint configuration.'), false)
+  assert.equal(multiStore.search({ query: 'lint', cwd: wsA }).items.length, 2)
+  assert.equal(multiStore.search({ query: 'lint', cwd: wsB }).items.length, 1)
+  const multiCopy = multiStore.search({ query: 'lint', cwd: wsA }).items[0]
+  multiCopy.workspaces.push(wsC)
+  assert.deepEqual(multiStore.list().find((entry) => entry.id === shared.entry.id).workspaces, [wsA, wsB], 'copies own their target list')
+  const sharedUpdated = await multiStore.update(shared.entry.id, { kind: 'lesson' }, { cwd: wsB })
+  assert.equal(sharedUpdated.kind, 'lesson')
+  await assert.rejects(multiStore.update(shared.entry.id, { text: 'From the wrong workspace.' }, { cwd: wsC }), /not found in this workspace/)
+  await assert.rejects(multiStore.forget(shared.entry.id, { cwd: wsC }), /not found in this workspace/)
+
+  // limits are per exact target set; other target sets do not evict each other
+  const multiEvictFile = join(dir, 'multi-workspace-evict.json')
+  const multiEvict = storeMod.createMemoryStore({ file: multiEvictFile, maxEntriesPerScope: 2, maxTextChars: 120, now })
+  const sharedOldest = await multiEvict.remember({ text: 'Shared oldest.', scope: 'workspace', workspaces: [wsA, wsB] })
+  const singleBucket = await multiEvict.remember({ text: 'Single target bucket.', scope: 'workspace', workspaces: [wsA] })
+  await multiEvict.remember({ text: 'Shared second.', scope: 'workspace', workspaces: [wsB, wsA] })
+  const sharedThird = await multiEvict.remember({ text: 'Shared third.', scope: 'workspace', workspaces: [wsA, wsB] })
+  assert.equal(sharedThird.evicted.length, 1)
+  assert.equal(sharedThird.evicted[0].id, sharedOldest.entry.id)
+  assert.equal(multiEvict.list().some((entry) => entry.id === singleBucket.entry.id), true)
+
+  // updating a note can widen or narrow its target set; explicit moves still guard access and capacity
+  const multiMoveFile = join(dir, 'multi-workspace-move.json')
+  const multiMove = storeMod.createMemoryStore({ file: multiMoveFile, maxEntriesPerScope: 2, maxTextChars: 120, now })
+  const narrow = await multiMove.remember({ text: 'Widen this note.', scope: 'workspace', workspace: wsA })
+  await assert.rejects(
+    multiMove.update(narrow.entry.id, { workspaces: [wsA, wsB] }, { cwd: wsA }),
+    /only move to Global or to the current workspace/,
+  )
+  assert.deepEqual(multiMove.list().find((entry) => entry.id === narrow.entry.id).workspaces, [wsA])
+  const widened = await multiMove.update(narrow.entry.id, { workspaces: [wsB, wsA] }, { allowAll: true })
+  assert.deepEqual(widened.workspaces, [wsA, wsB])
+  assert.equal(widened.workspace, wsA)
+  await assert.rejects(multiMove.update(widened.id, { workspaces: [wsB] }, { cwd: wsA }), /only move to Global or to the current workspace/)
+  const narrowed = await multiMove.update(widened.id, { workspaces: [wsB] }, { allowAll: true })
+  assert.deepEqual(narrowed.workspaces, [wsB])
+  assert.equal(narrowed.workspace, wsB)
+  const multiGlobal = await multiMove.update(narrowed.id, { scope: 'global' }, { cwd: wsB })
+  assert.equal(multiGlobal.scope, 'global')
+  assert.equal(multiGlobal.workspace, null)
+  assert.deepEqual(multiGlobal.workspaces, [])
+  assert.throws(() => multiMove.update(multiGlobal.id, { scope: 'global', workspaces: [wsA, wsB] }, { allowAll: true }), /cannot have workspaces/)
+  assert.throws(() => multiMove.update(narrow.entry.id, { workspace: wsA, workspaces: [wsA] }, { allowAll: true }), /not both/)
+  assert.throws(() => multiMove.update(narrow.entry.id, { workspaces: 'not-a-list' }, { allowAll: true }), /array of path strings/)
+  assert.throws(() => multiMove.update(narrow.entry.id, { workspaces: [wsA, 7] }, { allowAll: true }), /Each workspace must be a path string/)
+
+  const fullMultiFile = join(dir, 'multi-workspace-full.json')
+  const fullMulti = storeMod.createMemoryStore({ file: fullMultiFile, maxEntriesPerScope: 1, maxTextChars: 120, now })
+  const fullMoveGlobal = await fullMulti.remember({ text: 'Move into a full target set.', scope: 'global' })
+  await fullMulti.remember({ text: 'Full shared target set.', scope: 'workspace', workspaces: [wsA, wsB] })
+  await assert.rejects(
+    fullMulti.update(fullMoveGlobal.entry.id, { scope: 'workspace', workspaces: [wsB, wsA] }, { allowAll: true }),
+    (error) => error.code === 'limit' && /destination scope is full/.test(error.message),
+  )
+  assert.equal(fullMulti.list().find((entry) => entry.id === fullMoveGlobal.entry.id).scope, 'global')
+
+  // persistence keeps every target, and legacy single-workspace entries still load
+  const multiReloaded = storeMod.createMemoryStore({ file: multiFile, maxEntriesPerScope: 2, maxTextChars: 120 })
+  const reloadedShared = multiReloaded.list().find((entry) => entry.id === shared.entry.id)
+  assert.deepEqual(reloadedShared.workspaces, [wsA, wsB])
+  assert.equal(reloadedShared.workspace, wsA)
+  assert.match(multiReloaded.injection(wsB, 1500), /Share the lint configuration\./)
+  const legacyWorkspaceFile = join(dir, 'legacy-workspace.json')
+  writeFileSync(legacyWorkspaceFile, JSON.stringify({
+    version: 1,
+    entries: [{
+      id: 'm-66666666', text: 'Legacy single workspace.', kind: 'fact', scope: 'workspace',
+      workspace: wsA, createdAt: 1, updatedAt: 2, source: {},
+    }],
+  }), 'utf8')
+  const legacyWorkspace = storeMod.createMemoryStore({ file: legacyWorkspaceFile })
+  const legacyEntry = legacyWorkspace.list()[0]
+  assert.deepEqual(legacyEntry.workspaces, [wsA])
+  assert.equal(legacyEntry.workspace, wsA)
+  assert.match(legacyWorkspace.injection(wsA), /Legacy single workspace\./)
+
   // ---- corrupt and partially invalid files ----
   const badFile = join(dir, 'bad.json')
   writeFileSync(badFile, '{"version":1,"entries":[', 'utf8')

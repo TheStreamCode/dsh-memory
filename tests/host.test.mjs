@@ -282,7 +282,7 @@ try {
   response = await apiRequest(state.base)
   assert.ok(response.payload.entries.some((entry) => entry.id === defaultId))
   for (const entry of response.payload.entries) {
-    for (const key of ['id', 'text', 'kind', 'scope', 'workspace', 'createdAt', 'updatedAt', 'source']) assert.ok(key in entry, key)
+    for (const key of ['id', 'text', 'kind', 'scope', 'workspace', 'workspaces', 'createdAt', 'updatedAt', 'source']) assert.ok(key in entry, key)
   }
 
   // ---- HTTP errors and methods ----
@@ -531,6 +531,91 @@ try {
   } finally {
     await stopServer(movingReloaded)
     disposeHarness(movingReloaded)
+    process.env.DSH_HOME = home
+  }
+
+  // ---- notes targeting several workspaces through the HTTP API and recall ----
+  process.env.DSH_HOME = join(home, 'multi-home')
+  const multi = makeHarness({ maxEntriesPerScope: 2, maxTextChars: 120, maxInjectedChars: 1500, injectMemories: true })
+  await startServer(multi)
+  try {
+    const wsC = join(home, 'project-c')
+    response = await apiRequest(multi.base, '/entries', {
+      method: 'POST',
+      body: { text: 'Shared decision for two projects.', kind: 'decision', scope: 'workspace', workspaces: [wsB, wsA, wsB] },
+    })
+    assert.equal(response.status, 200)
+    assert.deepEqual(response.payload.entry.workspaces, [wsA, wsB])
+    assert.equal(response.payload.entry.workspace, wsA)
+    const sharedId = response.payload.entry.id
+    response = await apiRequest(multi.base, '/entries', {
+      method: 'POST',
+      body: { text: 'shared decision for two projects.', kind: 'fact', scope: 'workspace', workspaces: [wsB, wsA] },
+    })
+    assert.equal(response.status, 200)
+    assert.equal(response.payload.duplicate, true)
+    assert.equal(response.payload.entry.id, sharedId)
+
+    response = await apiRequest(multi.base, '/entries', {
+      method: 'POST', body: { text: 'Bad targets.', scope: 'workspace', workspaces: 'not-a-list' },
+    })
+    assert.equal(response.status, 400)
+    assert.equal(response.payload.error, 'invalid-workspace')
+    response = await apiRequest(multi.base, '/entries', {
+      method: 'POST', body: { text: 'Conflicting targets.', scope: 'workspace', workspace: wsA, workspaces: [wsA] },
+    })
+    assert.equal(response.status, 400)
+    assert.equal(response.payload.error, 'invalid-workspace')
+    response = await apiRequest(multi.base, '/entries', {
+      method: 'POST', body: { text: 'Empty targets.', scope: 'workspace', workspaces: [] },
+    })
+    assert.equal(response.status, 400)
+    assert.match(response.payload.message, /workspace path is required/)
+
+    const multiContext = multi.contexts.get('memory:long-term')
+    assert.equal(multiContext.text({ session: { header: { cwd: wsA } } }).includes('Shared decision for two projects.'), true)
+    assert.equal(multiContext.text({ session: { header: { cwd: wsB } } }).includes('Shared decision for two projects.'), true)
+    assert.equal(multiContext.text({ session: { header: { cwd: wsC } } }).includes('Shared decision for two projects.'), false)
+    const multiTool = multi.tools.get('memory')
+    const multiExecA = { agent: { id: 'session-multi-a', session: { header: { cwd: wsA } } }, signal }
+    const multiExecB = { agent: { id: 'session-multi-b', session: { header: { cwd: wsB } } }, signal }
+    const multiSearch = await multiTool.execute({ action: 'search', query: 'shared' }, multiExecA)
+    assert.match(multiSearch.text, /decision, workspaces project-a, project-b: Shared decision for two projects\./)
+    const multiUpdate = await multiTool.execute({ action: 'update', id: sharedId, kind: 'lesson' }, multiExecB)
+    assert.match(multiUpdate.text, /^Updated \[m-[0-9a-f]{8}\] \(lesson, workspaces project-a, project-b\):/)
+
+    response = await apiRequest(multi.base, `/entries/${sharedId}`, {
+      method: 'PATCH', body: { workspaces: [wsC, wsB] },
+    })
+    assert.equal(response.status, 200)
+    assert.deepEqual(response.payload.entry.workspaces, [wsB, wsC])
+    assert.equal(response.payload.entry.workspace, wsB)
+    assert.equal(multiContext.text({ session: { header: { cwd: wsA } } }).includes('Shared decision for two projects.'), false)
+    assert.equal(multiContext.text({ session: { header: { cwd: wsC } } }).includes('Shared decision for two projects.'), true)
+
+    response = await apiRequest(multi.base, `/entries/${sharedId}`, {
+      method: 'PATCH', body: { workspace: wsA, workspaces: [wsA] },
+    })
+    assert.equal(response.status, 400)
+    assert.equal(response.payload.error, 'invalid-workspace')
+    response = await apiRequest(multi.base, `/entries/${sharedId}`, {
+      method: 'PATCH', body: { workspaces: 'not-a-list' },
+    })
+    assert.equal(response.status, 400)
+    assert.equal(response.payload.error, 'invalid-workspace')
+    response = await apiRequest(multi.base, `/entries/${sharedId}`, {
+      method: 'PATCH', body: { scope: 'global', workspaces: [wsA] },
+    })
+    assert.equal(response.status, 400)
+    assert.match(response.payload.message, /cannot have workspaces/)
+
+    const multiOnDisk = JSON.parse(readFileSync(join(home, 'multi-home', 'storages', 'dsh-memory.json'), 'utf8'))
+    const sharedOnDisk = multiOnDisk.entries.find((entry) => entry.id === sharedId)
+    assert.deepEqual(sharedOnDisk.workspaces, [wsB, wsC])
+    assert.equal(sharedOnDisk.workspace, wsB)
+  } finally {
+    await stopServer(multi)
+    disposeHarness(multi)
     process.env.DSH_HOME = home
   }
 

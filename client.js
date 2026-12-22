@@ -96,6 +96,7 @@ window.__ModuleLoader__.load({
         'form.kind': 'Kind',
         'form.scope': 'Scope',
         'form.workspace': 'Workspace',
+        'form.workspaces': 'Workspaces',
         'form.scope.global': 'Global',
         'form.scope.workspace': 'Workspace',
         'form.counter': '{count} / {max}',
@@ -167,6 +168,7 @@ window.__ModuleLoader__.load({
         'form.kind': '类型',
         'form.scope': '范围',
         'form.workspace': '工作区',
+        'form.workspaces': '工作区',
         'form.scope.global': '全局',
         'form.scope.workspace': '工作区',
         'form.counter': '{count} / {max}',
@@ -238,6 +240,7 @@ window.__ModuleLoader__.load({
         'form.kind': '種類',
         'form.scope': '範囲',
         'form.workspace': 'ワークスペース',
+        'form.workspaces': 'ワークスペース',
         'form.scope.global': 'グローバル',
         'form.scope.workspace': 'ワークスペース',
         'form.counter': '{count} / {max}',
@@ -309,6 +312,7 @@ window.__ModuleLoader__.load({
         'form.kind': 'Tipo',
         'form.scope': 'Ámbito',
         'form.workspace': 'Espacio de trabajo',
+        'form.workspaces': 'Espacios de trabajo',
         'form.scope.global': 'Global',
         'form.scope.workspace': 'Espacio de trabajo',
         'form.counter': '{count} / {max}',
@@ -380,6 +384,7 @@ window.__ModuleLoader__.load({
         'form.kind': 'Type',
         'form.scope': 'Portée',
         'form.workspace': 'Espace de travail',
+        'form.workspaces': 'Espaces de travail',
         'form.scope.global': 'Global',
         'form.scope.workspace': 'Espace de travail',
         'form.counter': '{count} / {max}',
@@ -451,6 +456,7 @@ window.__ModuleLoader__.load({
         'form.kind': 'Art',
         'form.scope': 'Bereich',
         'form.workspace': 'Arbeitsbereich',
+        'form.workspaces': 'Arbeitsbereiche',
         'form.scope.global': 'Global',
         'form.scope.workspace': 'Arbeitsbereich',
         'form.counter': '{count} / {max}',
@@ -522,6 +528,7 @@ window.__ModuleLoader__.load({
         'form.kind': 'Тип',
         'form.scope': 'Область',
         'form.workspace': 'Рабочая область',
+        'form.workspaces': 'Рабочие области',
         'form.scope.global': 'Общая',
         'form.scope.workspace': 'Рабочая область',
         'form.counter': '{count} / {max}',
@@ -593,6 +600,7 @@ window.__ModuleLoader__.load({
         'form.kind': 'Tipo',
         'form.scope': 'Escopo',
         'form.workspace': 'Workspace',
+        'form.workspaces': 'Workspaces',
         'form.scope.global': 'Global',
         'form.scope.workspace': 'Workspace',
         'form.counter': '{count} / {max}',
@@ -809,8 +817,24 @@ window.__ModuleLoader__.load({
       return parts.length > 0 ? parts[parts.length - 1] : path
     }
 
+    function entryWorkspaces(entry) {
+      if (Array.isArray(entry.workspaces)) {
+        const paths = entry.workspaces.filter((path) => typeof path === 'string' && path.length > 0)
+        if (paths.length > 0) return paths
+      }
+      return typeof entry.workspace === 'string' && entry.workspace.length > 0 ? [entry.workspace] : []
+    }
+
+    function workspaceNames(paths) {
+      return paths.map(workspaceName).join(', ')
+    }
+
+    function sameWorkspaces(left, right) {
+      return left.length === right.length && left.every((path) => right.includes(path))
+    }
+
     /** Scope and Workspace selectors shared by the Add note and Edit note forms. */
-    function scopeWorkspaceFields({ t, scope, workspace, choices, disabled, onScopeChange, onWorkspaceChange }) {
+    function scopeWorkspaceFields({ t, scope, selected, choices, disabled, onScopeChange, onToggleWorkspace }) {
       if (choices.length === 0) return []
       const fields = [
         h('label', { className: 'dm-field' },
@@ -825,12 +849,28 @@ window.__ModuleLoader__.load({
         ),
       ]
       if (scope === 'workspace') {
-        fields.push(h('label', { className: 'dm-field' },
-          h('span', null, t('form.workspace')),
-          h('select', {
-            className: 'dm-select', value: workspace, disabled,
-            onChange: onWorkspaceChange, 'aria-label': t('form.workspace'),
-          }, choices.map((path) => h('option', { key: path, value: path, title: path }, workspaceName(path)))),
+        fields.push(h('div', {
+          className: 'dm-field dm-workspace-field',
+          role: 'group',
+          'aria-label': t('form.workspaces'),
+        },
+          h('span', null, t('form.workspaces')),
+          h('div', { className: 'dm-workspace-choices' },
+            choices.map((path) => h('label', {
+              key: path,
+              className: 'dm-workspace-option',
+              title: path,
+            },
+              h('input', {
+                type: 'checkbox',
+                value: path,
+                checked: selected.includes(path),
+                disabled,
+                onChange: (event) => onToggleWorkspace(path, event.target.checked),
+              }),
+              h('span', null, workspaceName(path)),
+            )),
+          ),
         ))
       }
       return fields
@@ -839,13 +879,16 @@ window.__ModuleLoader__.load({
     function groupEntries(entries) {
       const groups = new Map()
       for (const entry of entries) {
-        const key = entry.scope === 'global' ? 'global' : `ws:${entry.workspace ?? ''}`
+        const workspaces = entry.scope === 'global' ? [] : entryWorkspaces(entry)
+        const key = entry.scope === 'global'
+          ? 'global'
+          : `ws:${JSON.stringify([...workspaces].sort())}`
         let group = groups.get(key)
         if (group === undefined) {
           group = {
             key,
             scope: entry.scope,
-            workspace: entry.scope === 'global' ? null : entry.workspace ?? '',
+            workspaces,
             items: [],
           }
           groups.set(key, group)
@@ -856,14 +899,14 @@ window.__ModuleLoader__.load({
       for (const group of out) group.items.sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id))
       out.sort((a, b) => {
         if (a.scope !== b.scope) return a.scope === 'global' ? -1 : 1
-        return workspaceName(a.workspace).localeCompare(workspaceName(b.workspace))
+        return workspaceNames(a.workspaces).localeCompare(workspaceNames(b.workspaces))
       })
       return out
     }
 
     function matchesFilter(entry, words) {
       if (words.length === 0) return true
-      const haystack = `${entry.text} ${entry.kind} ${entry.scope === 'global' ? 'global' : workspaceName(entry.workspace)}`
+      const haystack = `${entry.text} ${entry.kind} ${entry.scope === 'global' ? 'global' : workspaceNames(entryWorkspaces(entry))}`
         .toLowerCase()
       return words.every((word) => haystack.includes(word))
     }
@@ -1011,6 +1054,19 @@ window.__ModuleLoader__.load({
 }
 .dm-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 9px 14px; }
 .dm-field { display: flex; align-items: center; gap: 6px; color: var(--dsw-alias-label-secondary); font-size: 12px; white-space: nowrap; }
+.dm-workspace-field { align-items: flex-start; flex-wrap: wrap; white-space: normal; }
+.dm-workspace-choices { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 12px; }
+.dm-workspace-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--dsw-alias-label-primary);
+  font-size: 12.5px;
+  line-height: 1.3;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.dm-workspace-option input { margin: 0; accent-color: var(--dsw-alias-button-info-fill); }
 .dm-select {
   max-width: 220px;
   border: 1px solid var(--dsw-alias-border-l1);
@@ -1132,7 +1188,7 @@ window.__ModuleLoader__.load({
       const [text, setText] = useState('')
       const [kind, setKind] = useState('fact')
       const [scope, setScope] = useState('global')
-      const [workspace, setWorkspace] = useState(workspaces[0] ?? '')
+      const [selectedWorkspaces, setSelectedWorkspaces] = useState(() => workspaces.length > 0 ? [workspaces[0]] : [])
       const [saving, setSaving] = useState(false)
       const [error, setError] = useState(null)
       const areaRef = useRef(null)
@@ -1141,9 +1197,21 @@ window.__ModuleLoader__.load({
         if (areaRef.current !== null) areaRef.current.focus()
       }, [])
 
-      useEffect(() => {
-        if (scope === 'workspace' && !workspace && workspaces.length > 0) setWorkspace(workspaces[0])
-      }, [scope, workspace, workspaces])
+      const onScopeChange = useCallback((event) => {
+        const next = event.target.value === 'workspace' ? 'workspace' : 'global'
+        setScope(next)
+        if (next === 'workspace') {
+          setSelectedWorkspaces((current) => current.length > 0 || workspaces.length === 0
+            ? current
+            : [workspaces[0]])
+        }
+      }, [workspaces])
+
+      const toggleWorkspace = useCallback((path, checked) => {
+        setSelectedWorkspaces((current) => checked
+          ? (current.includes(path) ? current : [...current, path])
+          : current.filter((item) => item !== path))
+      }, [])
 
       const submit = useCallback(async (event) => {
         if (event) event.preventDefault()
@@ -1151,6 +1219,10 @@ window.__ModuleLoader__.load({
         const cleaned = cleanText(text)
         if (!cleaned) {
           setError({ key: 'error.empty' })
+          return
+        }
+        if (scope === 'workspace' && selectedWorkspaces.length === 0) {
+          setError({ key: 'error.invalid' })
           return
         }
         setSaving(true)
@@ -1162,7 +1234,7 @@ window.__ModuleLoader__.load({
               text,
               kind,
               scope,
-              ...(scope === 'workspace' ? { workspace } : {}),
+              ...(scope === 'workspace' ? { workspaces: selectedWorkspaces } : {}),
             }),
           })
           onSaved(payload)
@@ -1170,7 +1242,7 @@ window.__ModuleLoader__.load({
           setError(requestError)
           setSaving(false)
         }
-      }, [kind, onSaved, saving, scope, text, workspace])
+      }, [kind, onSaved, saving, scope, selectedWorkspaces, text])
 
       const onKeyDown = useCallback((event) => {
         if (event.key === 'Escape' && !saving) {
@@ -1204,16 +1276,16 @@ window.__ModuleLoader__.load({
             }, KINDS.map((value) => h('option', { key: value, value }, kindLabel(value, t)))),
           ),
           ...scopeWorkspaceFields({
-            t, scope, workspace, choices: workspaces, disabled: saving,
-            onScopeChange: (event) => setScope(event.target.value),
-            onWorkspaceChange: (event) => setWorkspace(event.target.value),
+            t, scope, selected: selectedWorkspaces, choices: workspaces, disabled: saving,
+            onScopeChange,
+            onToggleWorkspace: toggleWorkspace,
           }),
           h('span', { id: 'dm-add-count', className: 'dm-counter' }, t('form.counter', { count: text.length, max: maxChars })),
           h('div', { className: 'dm-form-actions' },
             h('button', { type: 'button', className: 'dm-secondary', onClick: onCancel, disabled: saving }, t('action.cancel')),
             h('button', {
               type: 'submit', className: 'dm-primary dm-small',
-              disabled: saving || cleanText(text).length === 0,
+              disabled: saving || cleanText(text).length === 0 || (scope === 'workspace' && selectedWorkspaces.length === 0),
             }, saving ? t('action.saving') : t('add.action')),
           ),
         ),
@@ -1224,38 +1296,45 @@ window.__ModuleLoader__.load({
     function EditNote({ t, entry, limits, workspaces = [], onSaved, onCancel }) {
       const maxChars = limits?.maxTextChars ?? DEFAULT_LIMITS.maxTextChars
       const initialScope = entry.scope === 'workspace' ? 'workspace' : 'global'
-      const initialWorkspace = typeof entry.workspace === 'string' ? entry.workspace : ''
+      const initialWorkspaces = useMemo(() => entryWorkspaces(entry), [entry])
       const [text, setText] = useState(entry.text)
       const [kind, setKind] = useState(entry.kind)
       const [scope, setScope] = useState(initialScope)
-      const [workspace, setWorkspace] = useState(initialWorkspace || workspaces[0] || '')
+      const [selectedWorkspaces, setSelectedWorkspaces] = useState(() => initialWorkspaces.length > 0
+        ? initialWorkspaces
+        : workspaces.length > 0 ? [workspaces[0]] : [])
       const [saving, setSaving] = useState(false)
       const [error, setError] = useState(null)
       const areaRef = useRef(null)
 
       const choices = useMemo(() => {
-        if (initialWorkspace.length === 0 || workspaces.includes(initialWorkspace)) return workspaces
-        return [...workspaces, initialWorkspace].sort((a, b) => workspaceName(a).localeCompare(workspaceName(b)))
-      }, [initialWorkspace, workspaces])
+        const seen = new Set(workspaces)
+        for (const path of initialWorkspaces) seen.add(path)
+        return [...seen].sort((a, b) => workspaceName(a).localeCompare(workspaceName(b)))
+      }, [initialWorkspaces, workspaces])
 
       useEffect(() => {
         if (areaRef.current !== null) areaRef.current.focus()
       }, [])
 
-      useEffect(() => {
-        if (scope === 'workspace' && !workspace && choices.length > 0) setWorkspace(choices[0])
-      }, [choices, scope, workspace])
-
       const onScopeChange = useCallback((event) => {
         const next = event.target.value === 'workspace' ? 'workspace' : 'global'
         setScope(next)
-        if (next === 'workspace' && !workspace && choices.length > 0) setWorkspace(choices[0])
-      }, [choices, workspace])
+        if (next === 'workspace' && selectedWorkspaces.length === 0 && choices.length > 0) {
+          setSelectedWorkspaces([choices[0]])
+        }
+      }, [choices, selectedWorkspaces])
+
+      const toggleWorkspace = useCallback((path, checked) => {
+        setSelectedWorkspaces((current) => checked
+          ? (current.includes(path) ? current : [...current, path])
+          : current.filter((item) => item !== path))
+      }, [])
 
       const scopeChanged = scope !== initialScope
-      const workspaceChanged = scope === 'workspace' && workspace !== initialWorkspace
-      const unchanged = cleanText(text) === entry.text && kind === entry.kind && !scopeChanged && !workspaceChanged
-      const missingWorkspace = scope === 'workspace' && !workspace
+      const workspacesChanged = scope === 'workspace' && !sameWorkspaces(selectedWorkspaces, initialWorkspaces)
+      const unchanged = cleanText(text) === entry.text && kind === entry.kind && !scopeChanged && !workspacesChanged
+      const missingWorkspace = scope === 'workspace' && selectedWorkspaces.length === 0
 
       const submit = useCallback(async (event) => {
         if (event) event.preventDefault()
@@ -1264,7 +1343,7 @@ window.__ModuleLoader__.load({
           setError({ key: 'error.emptyEdit' })
           return
         }
-        if (scope === 'workspace' && !workspace) {
+        if (scope === 'workspace' && selectedWorkspaces.length === 0) {
           setError({ key: 'error.invalid' })
           return
         }
@@ -1277,7 +1356,7 @@ window.__ModuleLoader__.load({
               text,
               kind,
               scope,
-              ...(scope === 'workspace' ? { workspace } : {}),
+              ...(scope === 'workspace' ? { workspaces: selectedWorkspaces } : {}),
             }),
           })
           onSaved(payload)
@@ -1285,7 +1364,7 @@ window.__ModuleLoader__.load({
           setError(requestError?.code === 'limit' ? { key: 'error.moveLimit' } : requestError)
           setSaving(false)
         }
-      }, [entry.id, kind, onSaved, saving, scope, text, unchanged, workspace])
+      }, [entry.id, kind, onSaved, saving, scope, selectedWorkspaces, text, unchanged])
 
       const onKeyDown = useCallback((event) => {
         if (event.key === 'Escape' && !saving) {
@@ -1317,9 +1396,9 @@ window.__ModuleLoader__.load({
             }, KINDS.map((value) => h('option', { key: value, value }, kindLabel(value, t)))),
           ),
           ...scopeWorkspaceFields({
-            t, scope, workspace, choices, disabled: saving,
+            t, scope, selected: selectedWorkspaces, choices, disabled: saving,
             onScopeChange,
-            onWorkspaceChange: (event) => setWorkspace(event.target.value),
+            onToggleWorkspace: toggleWorkspace,
           }),
           h('span', { id: `dm-edit-count-${entry.id}`, className: 'dm-counter' }, t('form.counter', { count: text.length, max: maxChars })),
           h('div', { className: 'dm-form-actions' },
@@ -1460,9 +1539,7 @@ window.__ModuleLoader__.load({
           }
         }
         for (const entry of entries) {
-          if (entry.scope === 'workspace' && typeof entry.workspace === 'string' && entry.workspace.length > 0) {
-            seen.add(entry.workspace)
-          }
+          for (const path of entryWorkspaces(entry)) seen.add(path)
         }
         return [...seen].sort((a, b) => workspaceName(a).localeCompare(workspaceName(b)))
       }, [entries, registeredWorkspaces])
@@ -1595,12 +1672,12 @@ window.__ModuleLoader__.load({
             className: 'dm-group',
             'aria-label': group.scope === 'global'
               ? t('group.global.label')
-              : t('group.workspace.label', { name: workspaceName(group.workspace) }),
+              : t('group.workspace.label', { name: workspaceNames(group.workspaces) }),
           },
             h('div', { className: 'dm-group-head' },
               h('div', { className: 'dm-group-heading' },
-                h('h2', { className: 'dm-group-title' }, group.scope === 'global' ? t('group.global') : workspaceName(group.workspace)),
-                group.scope === 'workspace' ? h('p', { className: 'dm-group-path', title: group.workspace }, group.workspace) : null,
+                h('h2', { className: 'dm-group-title' }, group.scope === 'global' ? t('group.global') : workspaceNames(group.workspaces)),
+                group.scope === 'workspace' ? h('p', { className: 'dm-group-path', title: group.workspaces.join(', ') }, group.workspaces.join(', ')) : null,
               ),
               h('span', { className: 'dm-group-count' }, noteCount(group.items.length, t)),
             ),

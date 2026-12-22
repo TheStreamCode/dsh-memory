@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Memory",
-    "description": "Curated long-term memory across sessions. Only important notes should be kept; when a scope reaches its limit, the least recently updated notes are overwritten by newer ones. Global notes and notes for the current workspace are added as a small dynamic prompt context (a user-role snapshot), and the memory tool lets the agent search, add, update, or forget entries. Open Memory in the sidebar to filter, edit, delete, or add notes. Notes are stored locally in $DSH_HOME/storages/dsh-memory.json; the page and its API accept the owner principal only. Turning the plugin off removes the tool, context and page; notes stay on disk."
+    "description": "Curated long-term memory across sessions. Only important notes should be kept; when a scope reaches its limit, the least recently updated notes are overwritten by newer ones. Global notes and notes targeting the current workspace are added as a small dynamic prompt context (a user-role snapshot); a workspace note can target several workspaces at once. The memory tool lets the agent search, add, update, or forget entries. Open Memory in the sidebar to filter, edit, delete, or add notes. Notes are stored locally in $DSH_HOME/storages/dsh-memory.json; the page and its API accept the owner principal only. Turning the plugin off removes the tool, context and page; notes stay on disk."
   }
 }

@@ -7,7 +7,7 @@ Thanks for helping improve Memory. Bug reports, relevance improvements and focus
 Memory is a small, local, curated notebook for DeepSeek Harness. Changes should preserve that scope:
 
 - only important, durable notes: preferences, confirmed facts, decisions and verified lessons;
-- newest notes win: stale notes are edited or replaced; when a scope is full, adding a note drops its least recently updated notes, while an explicit move into a full destination scope is rejected instead of evicting its notes;
+- newest notes win: stale notes are edited or replaced; when a scope (Global or an exact workspace target set) is full, adding a note drops its least recently updated notes, while an explicit move into a full destination scope is rejected instead of evicting its notes;
 - no embeddings, vector databases, external services or hidden telemetry;
 - no runtime dependencies, build step or network requests;
 - no secrets or temporary task state in stored notes.

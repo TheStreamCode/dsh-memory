@@ -8,6 +8,13 @@ All notable changes to this project are documented here. The format follows [Kee
 
 - Workspace-scoped notes can target several workspaces at once (issue #7). The Memory page's Add note and Edit note forms use a checkbox list of workspaces, and a multi-workspace note is recalled, searchable, editable, and forgettable from any of its target workspaces while appearing once in a group headed by all of its targets. The store and HTTP API accept a `workspaces` array, keep the legacy `workspace` field as the first target, and load existing single-workspace files without migration. Duplicate detection and `maxEntriesPerScope` apply to the exact target set.
 
+### Fixed
+
+- Empty or whitespace-only `cwd` values no longer resolve to the host process's `process.cwd()` during workspace matching, preventing workspace notes for the host directory from leaking into workspace-less calls. `buildInjection` also trims non-empty `cwd` values before matching and formatting the section header.
+- Notes loaded from disk are normalized to NFC like newly saved notes, so decomposed (NFD) entries deduplicate properly against incoming notes.
+- `createMemoryStore` rejects non-positive `maxEntriesPerScope` and `maxTextChars` values by falling back to defaults instead of evicting existing notes on every write.
+- Multi-keyword CJK queries (Chinese, Japanese, Korean) match unspaced stored text by substring fallback without loosening Latin word-boundary matching.
+
 ## [1.3.0] - 2026-12-21
 
 ### Added

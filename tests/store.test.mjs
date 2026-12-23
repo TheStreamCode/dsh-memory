@@ -522,6 +522,50 @@ try {
   await assert.rejects(store.update('m-1', { text: 'x' }), (error) => error.code === 'not-found')
   await assert.rejects(store.forget('zzz'), (error) => error.code === 'not-found')
 
+  // ---- empty/whitespace cwd never matches host process.cwd() ----
+  const hostCwdFile = join(dir, 'host-cwd.json')
+  const hostCwdStore = storeMod.createMemoryStore({ file: hostCwdFile, maxEntriesPerScope: 5, maxTextChars: 80, now })
+  const hostCwdNote = await hostCwdStore.remember({ text: 'Host cwd secret note.', scope: 'workspace', workspace: process.cwd() })
+  assert.equal(hostCwdStore.search({ query: 'Host cwd', cwd: '' }).total, 0)
+  assert.equal(hostCwdStore.search({ query: 'Host cwd', cwd: '   ' }).total, 0)
+  assert.equal(hostCwdStore.injection(''), '')
+  assert.equal(hostCwdStore.injection('   '), '')
+  await assert.rejects(hostCwdStore.update(hostCwdNote.entry.id, { text: 'tampered' }, { cwd: '' }), (error) => error.code === 'not-found')
+  await assert.rejects(hostCwdStore.forget(hostCwdNote.entry.id, { cwd: '   ' }), (error) => error.code === 'not-found')
+  assert.equal(hostCwdStore.injection(`  ${process.cwd()}  `).includes('Host cwd secret note.'), true)
+  assert.match(hostCwdStore.injection(`  ${process.cwd()}  `), /Workspace notes \([^\s].*[^\s]\)/)
+
+  // ---- loaded entries are normalized to NFC for duplicate detection ----
+  const nfdFile = join(dir, 'nfd-loaded.json')
+  writeFileSync(nfdFile, JSON.stringify({
+    version: 1,
+    entries: [{
+      id: 'm-77777777', text: 'cafe\u0301 au lait', kind: 'preference', scope: 'global',
+      workspace: null, createdAt: 1, updatedAt: 2, source: {},
+    }],
+  }), 'utf8')
+  const nfdStore = storeMod.createMemoryStore({ file: nfdFile, maxTextChars: 80, now })
+  assert.equal(nfdStore.list()[0].text, 'caf\u00E9 au lait')
+  const nfdDup = await nfdStore.remember({ text: 'cafe\u0301 au lait', scope: 'global' })
+  assert.equal(nfdDup.duplicate, true)
+  assert.equal(nfdDup.entry.id, 'm-77777777')
+
+  // ---- non-positive store limits fall back to safe defaults ----
+  const badLimitFile = join(dir, 'bad-limits.json')
+  const badLimitStore = storeMod.createMemoryStore({ file: badLimitFile, maxEntriesPerScope: 0, maxTextChars: -5 })
+  assert.equal(badLimitStore.maxEntriesPerScope, storeMod.DEFAULT_MAX_ENTRIES)
+  assert.equal(badLimitStore.maxTextChars, storeMod.DEFAULT_MAX_TEXT_CHARS)
+  await badLimitStore.remember({ text: 'First survives.', scope: 'global' })
+  await badLimitStore.remember({ text: 'Second coexists.', scope: 'global' })
+  assert.equal(badLimitStore.counts().global, 2)
+
+  // ---- multi-keyword CJK search matches unspaced stored text ----
+  const cjkFile = join(dir, 'cjk.json')
+  const cjkStore = storeMod.createMemoryStore({ file: cjkFile, maxTextChars: 80, now })
+  const zh = await cjkStore.remember({ text: '偏好使用简洁的中文回复', kind: 'preference', scope: 'global' })
+  assert.equal(cjkStore.search({ query: '中文 回复' }).items[0]?.id, zh.entry.id)
+  assert.equal(cjkStore.search({ query: '简洁 中文' }).items[0]?.id, zh.entry.id)
+
   console.log('memory store tests: all assertions passed')
 } finally {
   rmSync(dir, { recursive: true, force: true })

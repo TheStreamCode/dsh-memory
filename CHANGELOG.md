@@ -30,8 +30,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Changed
 
-- Documentation: the Abyssal Whale cross-link points at the scoped npm package
-  (`@thestreamcode/dsh-abyssal-whale`) now that the theme moved to the TheStreamCode scope.
+- The README link to the Abyssal Whale theme now points to its scoped npm package (`@thestreamcode/dsh-abyssal-whale`).
 
 ## [1.2.0] - 2026-12-20
 

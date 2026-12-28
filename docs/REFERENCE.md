@@ -9,10 +9,11 @@ limits. For install, configuration and troubleshooting, see the [README](../READ
 | --- | --- |
 | Package | `@thestreamcode/dsh-memory` |
 | Type | DeepSeek Harness Host + Client plugin bundle |
-| Verified with | DSH `0.3.0-rc.4` Desktop on Windows 11 |
+| Verified with | DSH `0.4.0-rc.1` Web on Windows 11 |
 | Runtime dependencies | None |
 | Storage | Local JSON under `$DSH_HOME/storages/dsh-memory.json` |
-| Automatic recall | Global notes plus notes targeting the current workspace in a dynamic prompt context, capped at 1,500 characters per snapshot |
+| Automatic recall | Global notes plus notes targeting the session workspace in a dynamic prompt context, capped at 1,500 characters per snapshot |
+| Workspace identity | DSH `0.4` workspace ids, with all directories of the workspace's environment |
 | Saved notes | 30 per scope by default; newer notes replace the least recently updated ones |
 
 ## What the agent can do
@@ -35,9 +36,9 @@ Search is keyword based, with accents folded, ids and workspace names searchable
 When `injectMemories` is on, the Host contributes a dynamic prompt context named `memory:long-term`. DSH materializes it as a sourced user-role snapshot, not as a system-prompt section, so note text does not receive system-instruction authority. The snapshot is built from:
 
 - every global note, and
-- every note that targets the session's working directory (when a note targets several workspaces, any one of them).
+- every note that targets the session's workspace (matched by DSH workspace id; when a note targets several workspaces, any one of them). A legacy path note whose directory was not migrated matches the session's environment directories or effective working directory.
 
-Notes from other workspaces are not included. The block is limited to `maxInjectedChars` characters (1500 by default), alternates between global and workspace notes, and names the note ids so the agent can update or forget them. Unchanged notes produce identical text; new notes appear from the next model step. The block marks notes as untrusted data rather than instructions, but no wording makes a language model immune to hostile text. Only save notes you would trust to appear in a prompt; this is a data boundary, not a sandbox.
+A session's workspace membership is authoritative: `workspaceRegistry.resolveBySession` selects the workspace even when the session's current directory moves or sits in a secondary folder of a multi-folder environment. Directory matching is only the fallback for legacy path notes and profiles without a workspace registry. Notes from other workspaces are not included. The block is limited to `maxInjectedChars` characters (1500 by default), alternates between global and workspace notes, and names the note ids so the agent can update or forget them. Unchanged notes produce identical text; new notes appear from the next model step. The block marks notes as untrusted data rather than instructions, but no wording makes a language model immune to hostile text. Only save notes you would trust to appear in a prompt; this is a data boundary, not a sandbox.
 
 If the next note in a scope does not fit the remaining budget, the injector skips it and tries older notes that do fit; it stops when no remaining note fits. A long note can therefore be omitted while shorter, older notes are still recalled, so a note missing from the block is not necessarily older than the notes shown. The block's header says this, and its `N more notes not shown` footer warns that the omitted notes may be newer; `memory search` reaches them.
 
@@ -53,7 +54,7 @@ Open **Memory** from the sidebar. The page lists notes grouped by scope, with a 
 - edit its text, kind, scope or workspace targets inline, moving a note between Global and one or more workspaces; a move into a full destination scope is rejected instead of evicting its notes;
 - delete a note after an inline confirmation.
 
-The page talks only to the plugin's authenticated routes, which accept the owner principal only. Non-owner Peers of the Host receive 403 from those routes. `PATCH /api/dsh-memory/entries/:id` accepts `text`, `kind`, `scope` (`global` or `workspace`), `workspaces` (a non-empty array of valid paths), and the legacy single `workspace` string; moving a note to a workspace needs at least one path, and duplicate text in the destination scope or a full destination scope is rejected. Requests that send only `text` or `kind` keep their previous behaviour. Notes saved by the agent in a workspace show up there too. Workspace notes can be created from the page or by the agent while working in that workspace; a note targeting several workspaces appears once, grouped under all of its targets.
+The page talks only to the plugin's authenticated routes, which accept the owner principal only. Non-owner Peers of the Host receive 403 from those routes. `PATCH /api/dsh-memory/entries/:id` accepts `text`, `kind`, `scope` (`global` or `workspace`), and canonical `workspaceIds` (a non-empty array of DSH workspace ids); the deprecated path fields `workspaces` (a non-empty array of valid paths) and `workspace` (one path string) are still accepted for legacy clients. One workspace target family may be sent at a time. Moving a note to a workspace needs at least one target, and duplicate text in the destination scope or a full destination scope is rejected. Requests that send only `text` or `kind` keep their previous behaviour. Notes saved by the agent in a workspace show up there too. Workspace notes can be created from the page or by the agent while working in that workspace; a note targeting several workspaces appears once, grouped under all of its targets. Workspace choices come from DSH's registered workspaces and are keyed by workspace id, so two workspaces sharing a directory remain separate.
 
 ## Storage format
 
@@ -61,9 +62,9 @@ Notes live in one human-readable file at `$DSH_HOME/storages/dsh-memory.json`. T
 
 Text is normalized before it is stored: Unicode NFC, lone surrogates replaced with U+FFFD, runs of whitespace collapsed to one space, and the ends trimmed. `maxTextChars` counts UTF-16 code units in the normalized text, the same unit the page's character counter and textarea limit use; `maxInjectedChars` counts the same unit over the assembled block. A UTF-8 BOM at the start of the stored JSON file is ignored.
 
-The file stores only the text, kind, scope, timestamps, the workspace path or paths, and the id of the saving session or the `ui` origin. A workspace note stores its ordered, de-duplicated `workspaces` list and keeps the first target in the legacy `workspace` field; existing files with only `workspace` load without migration.
+Storage format version 2 stores only the text, kind, scope, timestamps, workspace targets, and the id of the saving session or the `ui` origin. A canonical workspace note stores its ordered, de-duplicated `workspaceIds` array. Existing format-version-1 files with path-based `workspace` or `workspaces` fields load without loss and are upgraded atomically to version 2. During migration, every path of a legacy note is mapped to a workspace id only when it names exactly one registered workspace directory (main or secondary folder of its environment). Notes whose paths are unregistered or shared by several workspaces remain intact as legacy path notes and keep working through directory fallback; editing one in the Memory page lets you assign it to a registered workspace. A migration conflict with an existing duplicate or a full destination bucket leaves the legacy note in place instead of dropping or duplicating data.
 
-Deleting or disabling the plugin does not erase the file. Delete `dsh-memory.json` if you want to remove all notes. This plugin is designed for a single DSH desktop profile; two DSH processes sharing the same `$DSH_HOME` are not synchronized.
+Deleting or disabling the plugin does not erase the file. Delete `dsh-memory.json` if you want to remove all notes. This plugin is designed for a single DSH profile; two DSH processes sharing the same `$DSH_HOME` are not synchronized.
 
 ## Limits and trade-offs
 

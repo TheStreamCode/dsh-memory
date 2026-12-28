@@ -54,7 +54,12 @@ function makeHarness(config = {}, existing = {}) {
       if (name === 'workingDirectory') {
         return { get(session) { return session?.effectiveCwd ?? session?.header?.cwd } }
       }
+      if (name === 'workspaceRegistry') return existing.workspaceRegistry
       return undefined
+    },
+    inject(dependencies, callback) {
+      if (existing.workspaceRegistry && dependencies.includes('workspaceRegistry')) callback(ctx)
+      return () => {}
     },
     effect(fn) {
       const dispose = fn()
@@ -304,7 +309,7 @@ try {
   assert.equal(response.payload.error, 'invalid-scope')
   response = await apiRequest(state.base, '/entries', { method: 'POST', body: { text: 'x', scope: 'workspace' } })
   assert.equal(response.status, 400)
-  assert.match(response.payload.message, /workspace path is required/)
+  assert.match(response.payload.message, /workspace id or path is required/)
   response = await apiRequest(state.base, '/entries', { method: 'POST', body: { text: 'x', scope: 'workspace', workspace: 5 } })
   assert.equal(response.status, 400)
   assert.equal(response.payload.error, 'invalid-workspace')
@@ -377,7 +382,7 @@ try {
   await stopServer(state)
   assert.equal(existsSync(storeFile), true)
   const onDisk = JSON.parse(readFileSync(storeFile, 'utf8'))
-  assert.equal(onDisk.version, 1)
+  assert.equal(onDisk.version, 2)
   assert.equal(onDisk.entries.length, countBefore)
 
   const reloaded = makeHarness({ maxEntriesPerScope: 5, maxTextChars: 120, maxInjectedChars: 900, injectMemories: true })
@@ -445,15 +450,15 @@ try {
     assert.match(response.payload.message, /cannot have a workspace/)
     response = await apiRequest(moving.base, `/entries/${movingGlobal.id}`, { method: 'PATCH', body: { scope: 'workspace' } })
     assert.equal(response.status, 400)
-    assert.match(response.payload.message, /workspace path is required/)
+    assert.match(response.payload.message, /workspace id or path is required/)
     response = await apiRequest(moving.base, `/entries/${movingGlobal.id}`, { method: 'PATCH', body: { scope: 'workspace', workspace: '   ' } })
     assert.equal(response.status, 400)
     response = await apiRequest(moving.base, `/entries/${movingRetarget.id}`, { method: 'PATCH', body: { workspace: '' } })
     assert.equal(response.status, 400)
-    assert.match(response.payload.message, /workspace path is required/)
+    assert.match(response.payload.message, /workspace id or path is required/)
     response = await apiRequest(moving.base, `/entries/${movingRetarget.id}`, { method: 'PATCH', body: { workspace: '   ' } })
     assert.equal(response.status, 400)
-    assert.match(response.payload.message, /workspace path is required/)
+    assert.match(response.payload.message, /workspace id or path is required/)
     response = await apiRequest(moving.base, `/entries/${movingRetarget.id}`, { method: 'PATCH', body: { scope: 'global', workspace: '' } })
     assert.equal(response.status, 400)
     assert.match(response.payload.message, /cannot have a workspace/)
@@ -570,7 +575,7 @@ try {
       method: 'POST', body: { text: 'Empty targets.', scope: 'workspace', workspaces: [] },
     })
     assert.equal(response.status, 400)
-    assert.match(response.payload.message, /workspace path is required/)
+    assert.match(response.payload.message, /workspace id or path is required/)
 
     const multiContext = multi.contexts.get('memory:long-term')
     assert.equal(multiContext.text({ session: { header: { cwd: wsA } } }).includes('Shared decision for two projects.'), true)
@@ -635,6 +640,124 @@ try {
   assert.equal(evictedOnDisk.entries.some((entry) => entry.text === 'Third memory.'), true)
   disposeHarness(eviction)
   process.env.DSH_HOME = home
+
+  // ---- DSH 0.4 workspace ids, environments, shared folders and migration ----
+  {
+    const registryHome = join(home, 'registry-home')
+    process.env.DSH_HOME = registryHome
+    const mainA = join(registryHome, 'alpha')
+    const extraA = join(registryHome, 'alpha-extra')
+    const mainB = join(registryHome, 'beta')
+    const sharedA = mainA
+    const unregistered = join(registryHome, 'unregistered')
+    const storePath = join(registryHome, 'storages', 'dsh-memory.json')
+    const environments = new Map([
+      ['env-a', { id: 'env-a', resources: [{ kind: 'dir', path: mainA }, { kind: 'dir', path: extraA }] }],
+      ['env-b', { id: 'env-b', resources: [{ kind: 'dir', path: mainB }] }],
+      ['env-shared', { id: 'env-shared', resources: [{ kind: 'dir', path: sharedA }] }],
+    ])
+    const workspaces = [
+      { id: 'ws-alpha', title: 'Alpha', defaultEnvironmentId: 'env-a', sessionIds: ['session-alpha'] },
+      { id: 'ws-beta', title: 'Beta', defaultEnvironmentId: 'env-b', sessionIds: ['session-beta'] },
+      { id: 'ws-shared', title: 'Shared Alpha', defaultEnvironmentId: 'env-shared', sessionIds: ['session-shared'] },
+    ]
+    const workspaceRegistry = {
+      archivedSessionIds: [],
+      list: () => workspaces,
+      get: (id) => workspaces.find((workspace) => workspace.id === id),
+      resolveBySession: (sessionId) => workspaces.find((workspace) => workspace.sessionIds.includes(sessionId)),
+      environments: {
+        get: (id) => environments.get(id),
+        mainDirectory(id) { return environments.get(id).resources[0].path },
+      },
+    }
+    const v1Path = join(registryHome, 'seed-v1.json')
+    const { mkdirSync } = await import('node:fs')
+    mkdirSync(join(registryHome, 'storages'), { recursive: true })
+    const { writeFileSync } = await import('node:fs')
+    writeFileSync(v1Path, JSON.stringify({
+      version: 1,
+      entries: [
+        { id: 'm-20000001', text: 'AlphaUnique migrated note.', kind: 'fact', scope: 'workspace', workspace: extraA, workspaces: [extraA], createdAt: 1, updatedAt: 10, source: {} },
+        { id: 'm-20000002', text: 'BetaUnique migrated note.', kind: 'fact', scope: 'workspace', workspace: mainB, workspaces: [mainB], createdAt: 2, updatedAt: 20, source: {} },
+        { id: 'm-20000003', text: 'Ambiguous shared folder note.', kind: 'fact', scope: 'workspace', workspace: sharedA, workspaces: [sharedA], createdAt: 3, updatedAt: 30, source: {} },
+        { id: 'm-20000004', text: 'Unregistered legacy note.', kind: 'fact', scope: 'workspace', workspace: unregistered, workspaces: [unregistered], createdAt: 4, updatedAt: 40, source: {} },
+        { id: 'm-20000005', text: 'Global registry note.', kind: 'fact', scope: 'global', createdAt: 5, updatedAt: 50, source: {} },
+      ],
+    }), 'utf8')
+    writeFileSync(storePath, readFileSync(v1Path))
+    const state = makeHarness(
+      { maxEntriesPerScope: 10, maxTextChars: 120, maxInjectedChars: 1500, injectMemories: true },
+      { workspaceRegistry },
+    )
+    try {
+      await startServer(state)
+      let response = await apiRequest(state.base, '/entries')
+      assert.equal(response.status, 200)
+      const byId = new Map(response.payload.entries.map((entry) => [entry.id, entry]))
+      assert.deepEqual(byId.get('m-20000001').workspaceIds, ['ws-alpha'])
+      assert.deepEqual(byId.get('m-20000002').workspaceIds, ['ws-beta'])
+      assert.deepEqual(byId.get('m-20000003').workspaceIds, [])
+      assert.deepEqual(byId.get('m-20000003').workspaces, [sharedA], 'an ambiguous shared directory stays readable as a legacy path note')
+      assert.deepEqual(byId.get('m-20000004').workspaces, [unregistered])
+      const migratedDisk = JSON.parse(readFileSync(storePath, 'utf8'))
+      assert.equal(migratedDisk.version, 2)
+
+      // Membership wins over the current directory: moving Alpha's session to Beta's directory keeps Alpha notes.
+      const context = state.contexts.get('memory:long-term')
+      const movedSession = { id: 'session-alpha', header: { cwd: mainA }, effectiveCwd: mainB }
+      const movedInjection = context.text({ session: movedSession })
+      assert.match(movedInjection, /Workspace notes \(Alpha\)/)
+      assert.match(movedInjection, /AlphaUnique migrated note\./)
+      assert.equal(movedInjection.includes('BetaUnique migrated note.'), false)
+      assert.match(movedInjection, /Ambiguous shared folder note\./, 'legacy notes remain readable through the current directory fallback')
+
+      // Multi-folder environment: a session in the secondary folder still resolves its workspace id.
+      const extraSession = { id: 'session-alpha', header: { cwd: extraA } }
+      const extraTool = state.tools.get('memory')
+      const extraRemember = await extraTool.execute(
+        { action: 'remember', text: 'Remembered from secondary folder.', kind: 'fact' },
+        { agent: { id: 'session-alpha', session: extraSession }, signal },
+      )
+      assert.match(extraRemember.text, /\(fact, workspace Alpha\):/)
+      response = await apiRequest(state.base, '/entries')
+      const extraEntry = response.payload.entries.find((entry) => entry.text === 'Remembered from secondary folder.')
+      assert.deepEqual(extraEntry.workspaceIds, ['ws-alpha'])
+
+      // Two workspaces sharing a folder stay distinct by workspace id.
+      response = await apiRequest(state.base, '/entries', {
+        method: 'POST',
+        body: { text: 'Only for Shared Alpha.', kind: 'decision', scope: 'workspace', workspaceIds: ['ws-shared'] },
+      })
+      assert.equal(response.status, 200)
+      assert.deepEqual(response.payload.entry.workspaceIds, ['ws-shared'])
+      const sharedSession = { id: 'session-shared', header: { cwd: sharedA } }
+      const alphaSession = { id: 'session-alpha', header: { cwd: mainA } }
+      assert.match(context.text({ session: sharedSession }), /Only for Shared Alpha\./)
+      assert.equal(context.text({ session: alphaSession }).includes('Only for Shared Alpha.'), false)
+      const betaSearch = await extraTool.execute(
+        { action: 'search', query: 'BetaUnique', scope: 'workspace' },
+        { agent: { id: 'session-beta', session: { id: 'session-beta', header: { cwd: mainB } } }, signal },
+      )
+      assert.match(betaSearch.text, /BetaUnique migrated note\./)
+
+      // API validation for canonical ids.
+      response = await apiRequest(state.base, '/entries', {
+        method: 'POST', body: { text: 'Bad ids.', scope: 'workspace', workspaceIds: [7] },
+      })
+      assert.equal(response.status, 400)
+      assert.equal(response.payload.error, 'invalid-workspace')
+      response = await apiRequest(state.base, '/entries', {
+        method: 'POST', body: { text: 'Mixed ids.', scope: 'workspace', workspaceIds: ['ws-alpha'], workspace: mainA },
+      })
+      assert.equal(response.status, 400)
+      assert.equal(response.payload.error, 'invalid-workspace')
+    } finally {
+      await stopServer(state)
+      disposeHarness(state)
+      process.env.DSH_HOME = home
+    }
+  }
 
   console.log('memory host tests: all assertions passed')
 } finally {

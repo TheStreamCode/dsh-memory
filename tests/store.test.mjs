@@ -51,7 +51,7 @@ try {
   await assert.rejects(store.remember({ text: '   ', scope: 'global' }), /Memory text is empty/)
   await assert.rejects(store.remember({ text: 'x', scope: 'global', kind: 'wish' }), /kind must be one of/)
   await assert.rejects(store.remember({ text: 'x'.repeat(81), scope: 'global' }), /Memory text is too long/)
-  await assert.rejects(store.remember({ text: 'x', scope: 'workspace' }), /workspace path is required/)
+  await assert.rejects(store.remember({ text: 'x', scope: 'workspace' }), /workspace id or path is required/)
   await assert.rejects(store.remember({ text: 'x', scope: 'everything' }), /scope must be/)
   assert.equal(store.counts().global, 3)
 
@@ -181,7 +181,7 @@ try {
   const reloaded = storeMod.createMemoryStore({ file, maxEntriesPerScope: 4, maxTextChars: 80 })
   assert.deepEqual(reloaded.list().map((entry) => entry.text), store.list().map((entry) => entry.text))
   const parsed = JSON.parse(readFileSync(file, 'utf8'))
-  assert.equal(parsed.version, 1)
+  assert.equal(parsed.version, storeMod.FORMAT_VERSION)
   assert.equal(parsed.entries.length, store.counts().total)
 
   const concurrentFile = join(dir, 'concurrent.json')
@@ -220,13 +220,13 @@ try {
   assert.throws(() => moveStore.update(moveGlobal.entry.id, { scope: 'all' }), /scope must be "global" or "workspace"/)
   assert.throws(() => moveStore.update(moveGlobal.entry.id, { scope: 'workspace', workspace: 42 }), /workspace must be a path string/)
   assert.throws(() => moveStore.update(moveGlobal.entry.id, { scope: 'global', workspace: wsB }), /cannot have a workspace/)
-  await assert.rejects(moveStore.update(moveGlobal.entry.id, { scope: 'workspace' }, { allowAll: true }), /workspace path is required/)
-  await assert.rejects(moveStore.update(moveGlobal.entry.id, { scope: 'workspace', workspace: '   ' }, { allowAll: true }), /workspace path is required/)
+  await assert.rejects(moveStore.update(moveGlobal.entry.id, { scope: 'workspace' }, { allowAll: true }), /workspace id or path is required/)
+  await assert.rejects(moveStore.update(moveGlobal.entry.id, { scope: 'workspace', workspace: '   ' }, { allowAll: true }), /workspace id or path is required/)
   assert.equal(moveStore.list().find((entry) => entry.id === moveGlobal.entry.id).scope, 'global', 'failed moves leave the note untouched')
 
   // only an explicit null workspace clears a workspace note; empty strings fail validation
-  await assert.rejects(moveStore.update(moveWorkspace.entry.id, { workspace: '' }, { cwd: wsA }), /workspace path is required/)
-  await assert.rejects(moveStore.update(moveWorkspace.entry.id, { workspace: '   ' }, { cwd: wsA }), /workspace path is required/)
+  await assert.rejects(moveStore.update(moveWorkspace.entry.id, { workspace: '' }, { cwd: wsA }), /workspace id or path is required/)
+  await assert.rejects(moveStore.update(moveWorkspace.entry.id, { workspace: '   ' }, { cwd: wsA }), /workspace id or path is required/)
   assert.throws(() => moveStore.update(moveWorkspace.entry.id, { scope: 'global', workspace: '' }, { cwd: wsA }), /cannot have a workspace/)
   assert.throws(() => moveStore.update(moveWorkspace.entry.id, { scope: 'global', workspace: '   ' }, { cwd: wsA }), /cannot have a workspace/)
   assert.equal(moveStore.list().find((entry) => entry.id === moveWorkspace.entry.id).scope, 'workspace', 'an empty workspace string does not promote the note')
@@ -301,7 +301,7 @@ try {
   const cleared = await moveStore.update(limitedWorkspace.entry.id, { workspace: null }, { cwd: wsA })
   assert.equal(cleared.scope, 'global')
   assert.equal(cleared.workspace, null, 'an explicit null workspace clears a workspace note')
-  await assert.rejects(moveStore.update(moveWorkspace.entry.id, { scope: 'workspace', workspace: null }, { allowAll: true }), /workspace path is required/)
+  await assert.rejects(moveStore.update(moveWorkspace.entry.id, { scope: 'workspace', workspace: null }, { allowAll: true }), /workspace id or path is required/)
 
   // access is checked against the note's current workspace before moving it
   const guarded = await moveStore.remember({ text: 'Guarded workspace note.', kind: 'fact', scope: 'workspace', workspace: wsA })
@@ -565,6 +565,97 @@ try {
   const zh = await cjkStore.remember({ text: '偏好使用简洁的中文回复', kind: 'preference', scope: 'global' })
   assert.equal(cjkStore.search({ query: '中文 回复' }).items[0]?.id, zh.entry.id)
   assert.equal(cjkStore.search({ query: '简洁 中文' }).items[0]?.id, zh.entry.id)
+
+  // ---- DSH 0.4 canonical workspace ids ----
+  const idFile = join(dir, 'workspace-ids.json')
+  const idA = '0b6f5d1e-1111-4a2b-8c3d-000000000001'
+  const idB = '0b6f5d1e-2222-4a2b-8c3d-000000000002'
+  const idC = '0b6f5d1e-3333-4a2b-8c3d-000000000003'
+  const idStore = storeMod.createMemoryStore({ file: idFile, maxEntriesPerScope: 2, maxTextChars: 80, now })
+  const idNote = await idStore.remember({ text: 'Shared workspace note.', kind: 'decision', scope: 'workspace', workspaceIds: [idB, idA, idB] })
+  assert.deepEqual(idNote.entry.workspaceIds, [idA, idB].sort())
+  assert.deepEqual(idNote.entry.workspaces, [])
+  assert.equal(idNote.entry.workspace, null)
+  const idDuplicate = await idStore.remember({ text: 'shared workspace note.', scope: 'workspace', workspaceIds: [idA, idB] })
+  assert.equal(idDuplicate.duplicate, true)
+  assert.equal(idDuplicate.entry.id, idNote.entry.id)
+  assert.equal((await idStore.remember({ text: 'Shared workspace note.', scope: 'workspace', workspaceIds: [idA] })).duplicate, false)
+  const contextA = { workspaceIds: [idA], paths: [], label: 'Alpha' }
+  const contextB = { workspaceIds: [idB], paths: [], label: 'Beta' }
+  assert.equal(idStore.search({ query: 'Shared workspace', workspace: contextA }).total, 2)
+  assert.equal(idStore.search({ query: 'Shared workspace', workspace: { workspaceIds: [idC], paths: [] } }).total, 0)
+  assert.match(idStore.injection(contextA), /Workspace notes \(Alpha\)/)
+  assert.match(idStore.injection(contextA), /Shared workspace note\./)
+  assert.doesNotMatch(idStore.injection({ workspaceIds: [idC], paths: [] }), /Shared workspace note\./)
+  await assert.rejects(
+    idStore.update(idNote.entry.id, { workspaceIds: [idC] }, { workspace: contextA }),
+    /only move to Global or to the current workspace/,
+  )
+  const retargetedId = await idStore.update(idNote.entry.id, { workspaceIds: [idC, idA] }, { allowAll: true })
+  assert.deepEqual(retargetedId.workspaceIds, [idA, idC].sort())
+  assert.deepEqual(JSON.parse(readFileSync(idFile, 'utf8')).entries.find((entry) => entry.id === idNote.entry.id).workspaceIds, [idA, idC].sort())
+  const clearedId = await idStore.update(idNote.entry.id, { workspaceIds: null }, { workspace: contextA })
+  assert.equal(clearedId.scope, 'global')
+  assert.deepEqual(clearedId.workspaceIds, [])
+  await assert.rejects(idStore.remember({ text: 'x', scope: 'workspace', workspaceIds: [] }), /workspace id is required/)
+  await assert.rejects(idStore.remember({ text: 'x', scope: 'workspace', workspaceIds: [idA], workspace: wsA }), /not both/)
+  await assert.rejects(idStore.update(clearedId.id, { scope: 'workspace', workspaceIds: [] }, { allowAll: true }), /workspace id is required/)
+
+  // ---- version 1 path notes migrate to workspace ids, unresolved paths stay readable ----
+  const migrateFile = join(dir, 'migrate-v1.json')
+  writeFileSync(migrateFile, JSON.stringify({
+    version: 1,
+    entries: [
+      { id: 'm-10000001', text: 'AlphaUnique Known note.', kind: 'fact', scope: 'workspace', workspace: wsA, workspaces: [wsA], createdAt: 10, updatedAt: 10, source: {} },
+      { id: 'm-10000002', text: 'BetaUnique Known note.', kind: 'fact', scope: 'workspace', workspace: wsB, workspaces: [wsB], createdAt: 20, updatedAt: 20, source: {} },
+      { id: 'm-10000003', text: 'Unregistered folder note.', kind: 'fact', scope: 'workspace', workspace: join(dir, 'unknown-project'), workspaces: [join(dir, 'unknown-project')], createdAt: 30, updatedAt: 30, source: {} },
+      { id: 'm-10000004', text: 'Global v1 note.', kind: 'fact', scope: 'global', createdAt: 40, updatedAt: 40, source: {} },
+    ],
+  }), 'utf8')
+  const migrateStore = storeMod.createMemoryStore({ file: migrateFile, maxEntriesPerScope: 10, maxTextChars: 80, now })
+  assert.equal(migrateStore.list().length, 4)
+  assert.deepEqual(migrateStore.list().find((entry) => entry.id === 'm-10000001').workspaceIds, [])
+  const migrateResult = await migrateStore.migrateLegacyWorkspaces((paths) => {
+    if (paths.length === 1 && paths[0] === wsA) return [idA]
+    if (paths.length === 1 && paths[0] === wsB) return [idB]
+    return undefined
+  })
+  assert.deepEqual(migrateResult, { changed: true, migrated: 2, remainingLegacy: 1 })
+  const migratedDisk = JSON.parse(readFileSync(migrateFile, 'utf8'))
+  assert.equal(migratedDisk.version, 2)
+  assert.deepEqual(migratedDisk.entries.find((entry) => entry.id === 'm-10000001').workspaceIds, [idA])
+  assert.equal(migratedDisk.entries.find((entry) => entry.id === 'm-10000001').workspaces, undefined)
+  assert.deepEqual(migratedDisk.entries.find((entry) => entry.id === 'm-10000003').workspaces, [join(dir, 'unknown-project')])
+  const reopened = storeMod.createMemoryStore({ file: migrateFile, maxEntriesPerScope: 10, maxTextChars: 80, now })
+  assert.equal(reopened.search({ query: 'AlphaUnique', workspace: { workspaceIds: [idA], paths: [] } }).total, 1)
+  assert.equal(reopened.search({ query: 'BetaUnique', workspace: { workspaceIds: [idA], paths: [] } }).total, 0)
+  assert.equal(reopened.search({ query: 'Unregistered folder', cwd: join(dir, 'unknown-project') }).total, 1)
+  assert.match(reopened.injection({ workspaceIds: [idA], paths: [], label: 'Alpha' }), /AlphaUnique Known note\./)
+  assert.equal(reopened.injection({ workspaceIds: [idC], paths: [] }).includes('AlphaUnique Known note.'), false)
+  const secondMigration = await reopened.migrateLegacyWorkspaces((paths) => (paths[0] === join(dir, 'unknown-project') ? undefined : [idC]))
+  assert.equal(secondMigration.changed, false)
+  assert.equal(secondMigration.migrated, 0)
+  assert.equal(secondMigration.remainingLegacy, 1)
+
+  // ---- tool works with DSH 0.4 workspace ids and human labels ----
+  const { createMemoryTool } = await import('../lib/tool.js')
+  const toolContext = { id: 'session-1', header: { cwd: wsA } }
+  const toolExec = { agent: { id: 'session-1', session: toolContext }, signal: new AbortController().signal }
+  const idToolStore = storeMod.createMemoryStore({ file: join(dir, 'tool-ids.json'), maxEntriesPerScope: 10, maxTextChars: 120, now })
+  const idTool = createMemoryTool(idToolStore, {
+    resolveWorkspace: () => ({ workspaceIds: [idA], paths: [wsA], cwd: wsA, label: 'Alpha' }),
+    workspaceLabel: (workspaceId) => (workspaceId === idA ? 'Alpha' : workspaceId),
+  })
+  const toolSaved = await idTool.execute({ action: 'remember', text: 'Tool workspace id note.' }, toolExec)
+  assert.match(toolSaved.text, /^Saved memory \[m-[^\]]+\] \(fact, workspace Alpha\):/)
+  const toolEntry = idToolStore.list()[0]
+  assert.deepEqual(toolEntry.workspaceIds, [idA])
+  const toolSearched = await idTool.execute({ action: 'search', query: 'workspace id' }, toolExec)
+  assert.match(toolSearched.text, /Tool workspace id note\./)
+  const toolUpdated = await idTool.execute({ action: 'update', id: toolEntry.id, text: 'Tool workspace id note updated.' }, toolExec)
+  assert.match(toolUpdated.text, /\(fact, workspace Alpha\): Tool workspace id note updated\./)
+  const toolForgot = await idTool.execute({ action: 'forget', id: toolEntry.id }, toolExec)
+  assert.match(toolForgot.text, /^Forgot \[m-[^\]]+\] \(fact, workspace Alpha\):/)
 
   console.log('memory store tests: all assertions passed')
 } finally {

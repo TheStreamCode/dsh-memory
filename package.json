@@ -1,6 +1,6 @@
 {
   "name": "@thestreamcode/dsh-memory",
-  "version": "1.4.0",
+  "version": "2.0.0",
   "type": "module",
   "description": "Curated long-term memory across sessions: a memory tool, a compact prompt context, and a minimal Memory page.",
   "license": "MIT",
@@ -28,7 +28,7 @@
   },
   "engines": {
     "node": ">=24",
-    "dsh": "^0.3.0-rc.4"
+    "dsh": "^0.4.0-rc.1"
   },
   "publishConfig": {
     "access": "public"

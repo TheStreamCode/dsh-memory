@@ -11,7 +11,7 @@
  */
 
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import {
   DEFAULT_MAX_ENTRIES,
   DEFAULT_MAX_INJECTED_CHARS,
@@ -34,6 +34,68 @@ function boundedInt(value, fallback, min, max) {
   return number
 }
 
+function hasOwn(record, key) {
+  return Object.prototype.hasOwnProperty.call(record, key)
+}
+
+function workspaceRegistryOf(ctx) {
+  try {
+    return typeof ctx.get === 'function' ? ctx.get('workspaceRegistry') : undefined
+  } catch {
+    return undefined
+  }
+}
+
+function listWorkspaces(registry) {
+  try {
+    const workspaces = registry?.list?.()
+    return Array.isArray(workspaces) ? workspaces : []
+  } catch {
+    return []
+  }
+}
+
+function environmentDirectories(registry, workspace) {
+  const environments = registry?.environments
+  if (!environments || workspace?.defaultEnvironmentId === undefined) return []
+  let environment
+  try {
+    environment = typeof environments.get === 'function' ? environments.get(workspace.defaultEnvironmentId) : undefined
+  } catch {
+    environment = undefined
+  }
+  if (!environment || !Array.isArray(environment.resources)) return []
+  return environment.resources
+    .filter((resource) => resource?.kind === 'dir' && typeof resource.path === 'string' && resource.path.trim().length > 0)
+    .map((resource) => resource.path.trim())
+}
+
+function workspaceMainDirectory(registry, workspace) {
+  const environments = registry?.environments
+  if (environments && workspace?.defaultEnvironmentId !== undefined && typeof environments.mainDirectory === 'function') {
+    try {
+      const directory = environments.mainDirectory(workspace.defaultEnvironmentId)
+      if (typeof directory === 'string' && directory.trim().length > 0) return directory.trim()
+    } catch {
+      // Fall back to the ordered environment resources.
+    }
+  }
+  return environmentDirectories(registry, workspace)[0]
+}
+
+function workspaceTitle(registry, workspace) {
+  if (typeof workspace?.title === 'string' && workspace.title.trim().length > 0) return workspace.title.trim()
+  const defined = registry?.get?.(workspace?.id)
+  if (typeof defined?.title === 'string' && defined.title.trim().length > 0) return defined.title.trim()
+  return typeof workspace?.id === 'string' && workspace.id.length > 0 ? workspace.id : 'workspace'
+}
+
+function directoryKey(value) {
+  if (typeof value !== 'string' || value.trim().length === 0) return ''
+  const canonical = resolve(value.trim())
+  return process.platform === 'win32' ? canonical.toLowerCase() : canonical
+}
+
 /** Resolve the Session's committed working directory, with header fallback for older hosts. */
 function sessionDirectory(ctx, session) {
   let workingDirectory
@@ -52,6 +114,90 @@ function sessionDirectory(ctx, session) {
   }
   const cwd = session?.header?.cwd
   return typeof cwd === 'string' && cwd.trim().length > 0 ? cwd.trim() : undefined
+}
+
+function workspaceForDirectory(registry, directory) {
+  const wanted = directoryKey(directory)
+  if (!wanted) return undefined
+  for (const workspace of listWorkspaces(registry)) {
+    const directories = [
+      ...environmentDirectories(registry, workspace),
+      workspaceMainDirectory(registry, workspace),
+    ]
+    if (directories.some((candidate) => directoryKey(candidate) === wanted)) return workspace
+  }
+  return undefined
+}
+
+/**
+ * Resolve one Session to its DSH 0.4 workspace id, all environment directories,
+ * effective working directory and display title. Membership is authoritative;
+ * directories are only a fallback for legacy path notes and registry-less tests.
+ */
+export function sessionWorkspaceContext(ctx, session) {
+  const registry = workspaceRegistryOf(ctx)
+  const cwd = sessionDirectory(ctx, session)
+  let workspace
+  if (registry && typeof session?.id === 'string' && session.id.length > 0 && typeof registry.resolveBySession === 'function') {
+    try {
+      workspace = registry.resolveBySession(session.id)
+    } catch {
+      workspace = undefined
+    }
+  }
+  if (!workspace && registry && cwd) workspace = workspaceForDirectory(registry, cwd)
+  const workspaceIds = typeof workspace?.id === 'string' && workspace.id.length > 0 ? [workspace.id] : []
+  const paths = []
+  if (workspace && registry) {
+    for (const directory of environmentDirectories(registry, workspace)) {
+      if (!paths.some((existing) => directoryKey(existing) === directoryKey(directory))) paths.push(directory)
+    }
+  }
+  if (cwd && !paths.some((existing) => directoryKey(existing) === directoryKey(cwd))) paths.push(cwd)
+  if (workspace) {
+    return { workspaceIds, paths, cwd: cwd ?? null, label: workspaceTitle(registry, workspace) }
+  }
+  return { workspaceIds: [], paths, cwd: cwd ?? null }
+}
+
+function workspaceLabeler(ctx) {
+  return (workspaceId) => {
+    const registry = workspaceRegistryOf(ctx)
+    try {
+      const workspace = registry?.get?.(workspaceId)
+      if (typeof workspace?.title === 'string' && workspace.title.trim().length > 0) return workspace.title.trim()
+    } catch {
+      // Fall back to the stable id when the workspace no longer exists.
+    }
+    return workspaceId
+  }
+}
+
+/** Map a legacy note's directory paths to workspace ids only when every path is unambiguous. */
+export function resolveLegacyWorkspacePaths(ctx, paths) {
+  const registry = workspaceRegistryOf(ctx)
+  if (!registry || !Array.isArray(paths) || paths.length === 0) return undefined
+  const owners = new Map()
+  for (const workspace of listWorkspaces(registry)) {
+    if (typeof workspace?.id !== 'string' || workspace.id.length === 0) continue
+    const directories = new Set([
+      ...environmentDirectories(registry, workspace),
+      workspaceMainDirectory(registry, workspace),
+    ])
+    for (const directory of directories) {
+      const key = directoryKey(directory)
+      if (!key) continue
+      if (!owners.has(key)) owners.set(key, new Set())
+      owners.get(key).add(workspace.id)
+    }
+  }
+  const workspaceIds = []
+  for (const workspacePath of paths) {
+    const matches = owners.get(directoryKey(workspacePath))
+    if (!matches || matches.size !== 1) return undefined
+    workspaceIds.push([...matches][0])
+  }
+  return workspaceIds.length > 0 ? [...new Set(workspaceIds)] : undefined
 }
 
 function sendJson(res, status, payload, extraHeaders = {}) {
@@ -130,6 +276,28 @@ export function apply(ctx, config = {}) {
     logger: ctx.logger,
   })
 
+  let migrationTail = Promise.resolve()
+  function migrateLegacyNotes() {
+    migrationTail = migrationTail.then(async () => {
+      try {
+        await store.migrateLegacyWorkspaces((paths) => resolveLegacyWorkspacePaths(ctx, paths))
+      } catch (error) {
+        ctx.logger?.warn?.(`dsh-memory: workspace migration failed (${error?.code ?? error?.message ?? 'error'})`)
+      }
+    })
+    return migrationTail
+  }
+  void migrateLegacyNotes()
+  if (typeof ctx.inject === 'function') {
+    try {
+      ctx.inject(['workspaceRegistry'], () => {
+        void migrateLegacyNotes()
+      })
+    } catch {
+      // The workspace registry is optional; legacy path notes stay readable without it.
+    }
+  }
+
   let existingTool
   try {
     existingTool = typeof ctx.tools.get === 'function' ? ctx.tools.get(TOOL_NAME) : undefined
@@ -142,7 +310,8 @@ export function apply(ctx, config = {}) {
   } else {
     try {
       ctx.effect(() => ctx.tools.register(createMemoryTool(store, {
-        resolveCwd: (session) => sessionDirectory(ctx, session),
+        resolveWorkspace: (session) => sessionWorkspaceContext(ctx, session),
+        workspaceLabel: workspaceLabeler(ctx),
       })), 'dsh-memory: memory tool')
     } catch (error) {
       ctx.logger?.warn?.(`dsh-memory: could not register tool "${TOOL_NAME}" (${error?.message ?? error})`)
@@ -158,7 +327,7 @@ export function apply(ctx, config = {}) {
       // Saved text is literal data: never let it be parsed as a prompt variable.
       interpolate: false,
       required: true,
-      text: (assembly) => store.injection(sessionDirectory(ctx, assembly?.session), maxInjectedChars),
+      text: (assembly) => store.injection(sessionWorkspaceContext(ctx, assembly?.session), maxInjectedChars),
     }), 'dsh-memory: prompt context')
   }
 
@@ -197,26 +366,35 @@ export function apply(ctx, config = {}) {
           sendJson(res, 400, { ok: false, error: 'invalid-scope', message: 'scope must be "global" or "workspace".' })
           return
         }
-        if (body.workspace !== undefined && typeof body.workspace !== 'string') {
+        const hasIds = hasOwn(body, 'workspaceIds')
+        const hasWorkspace = hasOwn(body, 'workspace')
+        const hasWorkspaces = hasOwn(body, 'workspaces')
+        if ([hasIds, hasWorkspace, hasWorkspaces].filter(Boolean).length > 1) {
+          sendJson(res, 400, { ok: false, error: 'invalid-workspace', message: 'Provide either workspaceIds, workspace, or workspaces, not both.' })
+          return
+        }
+        if (hasIds && (!Array.isArray(body.workspaceIds)
+          || body.workspaceIds.some((workspaceId) => typeof workspaceId !== 'string' || workspaceId.trim().length === 0))) {
+          sendJson(res, 400, { ok: false, error: 'invalid-workspace', message: 'workspaceIds must be an array of non-empty workspace ids.' })
+          return
+        }
+        if (hasWorkspace && typeof body.workspace !== 'string') {
           sendJson(res, 400, { ok: false, error: 'invalid-workspace', message: 'workspace must be a path string.' })
           return
         }
-        if (body.workspaces !== undefined) {
-          if (!Array.isArray(body.workspaces) || body.workspaces.some((workspace) => typeof workspace !== 'string')) {
-            sendJson(res, 400, { ok: false, error: 'invalid-workspace', message: 'workspaces must be an array of path strings.' })
-            return
-          }
-          if (body.workspace !== undefined) {
-            sendJson(res, 400, { ok: false, error: 'invalid-workspace', message: 'Provide either workspace or workspaces, not both.' })
-            return
-          }
+        if (hasWorkspaces && (!Array.isArray(body.workspaces)
+          || body.workspaces.some((workspace) => typeof workspace !== 'string'))) {
+          sendJson(res, 400, { ok: false, error: 'invalid-workspace', message: 'workspaces must be an array of path strings.' })
+          return
         }
         const result = await store.remember({
           text: body.text,
           kind: body.kind ?? 'fact',
           scope,
           ...(scope === 'workspace'
-            ? (body.workspaces !== undefined ? { workspaces: body.workspaces } : { workspace: body.workspace })
+            ? (hasIds ? { workspaceIds: body.workspaceIds }
+              : hasWorkspaces ? { workspaces: body.workspaces }
+                : hasWorkspace ? { workspace: body.workspace } : {})
             : {}),
           source: { origin: 'ui' },
         })
@@ -245,25 +423,36 @@ export function apply(ctx, config = {}) {
           }
           patch.scope = body.scope
         }
-        if (Object.prototype.hasOwnProperty.call(body, 'workspace')) {
+        const hasIds = hasOwn(body, 'workspaceIds')
+        const hasWorkspace = hasOwn(body, 'workspace')
+        const hasWorkspaces = hasOwn(body, 'workspaces')
+        if ([hasIds, hasWorkspace, hasWorkspaces].filter(Boolean).length > 1) {
+          sendJson(res, 400, { ok: false, error: 'invalid-workspace', message: 'Provide either workspaceIds, workspace, or workspaces, not both.' })
+          return
+        }
+        if (hasIds) {
+          if (body.workspaceIds !== null
+            && (!Array.isArray(body.workspaceIds)
+              || body.workspaceIds.some((workspaceId) => typeof workspaceId !== 'string' || workspaceId.trim().length === 0))) {
+            sendJson(res, 400, { ok: false, error: 'invalid-workspace', message: 'workspaceIds must be an array of non-empty workspace ids.' })
+            return
+          }
+          patch.workspaceIds = body.workspaceIds
+        }
+        if (hasWorkspace) {
           if (body.workspace !== null && typeof body.workspace !== 'string') {
             sendJson(res, 400, { ok: false, error: 'invalid-workspace', message: 'workspace must be a path string.' })
             return
           }
           patch.workspace = body.workspace
         }
-        if (Object.prototype.hasOwnProperty.call(body, 'workspaces')) {
+        if (hasWorkspaces) {
           if (body.workspaces !== null
             && (!Array.isArray(body.workspaces) || body.workspaces.some((workspace) => typeof workspace !== 'string'))) {
             sendJson(res, 400, { ok: false, error: 'invalid-workspace', message: 'workspaces must be an array of path strings.' })
             return
           }
           patch.workspaces = body.workspaces
-        }
-        if (Object.prototype.hasOwnProperty.call(patch, 'workspace')
-          && Object.prototype.hasOwnProperty.call(patch, 'workspaces')) {
-          sendJson(res, 400, { ok: false, error: 'invalid-workspace', message: 'Provide either workspace or workspaces, not both.' })
-          return
         }
         const entry = await store.update(id, patch, { allowAll: true })
         sendJson(res, 200, { ok: true, entry })
@@ -291,6 +480,7 @@ export function apply(ctx, config = {}) {
       return
     }
     try {
+      await migrateLegacyNotes()
       await route(req, res)
     } catch (error) {
       if (res.writableEnded) return

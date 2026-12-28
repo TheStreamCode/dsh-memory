@@ -2,6 +2,14 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project uses [Semantic Versioning](https://semver.org/).
 
+## [2.0.0] - 2026-12-28
+
+### Changed
+
+- Workspace notes now use DSH `0.4` workspace ids and environment directories instead of working-directory paths. A note follows its workspace when a session runs in a secondary folder or moves its working directory, and workspaces sharing a directory remain distinct.
+- Storage format version 2 stores canonical `workspaceIds`. Existing version 1 path-scoped notes migrate atomically when their directory maps to one workspace; unregistered or shared paths remain readable as legacy path notes. The HTTP API and tool accept `workspaceIds` while keeping deprecated `workspace`/`workspaces` path inputs.
+- DSH `0.4.0-rc.1` compatibility: `engines.dsh` is now `^0.4.0-rc.1`. CI workflows use `actions/checkout@v7` and `actions/setup-node@v7`.
+
 ## [1.4.0] - 2026-12-25
 
 ### Added

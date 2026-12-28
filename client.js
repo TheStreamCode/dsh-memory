@@ -817,20 +817,112 @@ window.__ModuleLoader__.load({
       return parts.length > 0 ? parts[parts.length - 1] : path
     }
 
+    function samePath(left, right) {
+      if (typeof left !== 'string' || typeof right !== 'string') return false
+      const a = left.trim().replace(/[\\/]+$/, '')
+      const b = right.trim().replace(/[\\/]+$/, '')
+      return a.length > 0 && (a === b || a.toLowerCase() === b.toLowerCase())
+    }
+
+    function entryWorkspaceIds(entry) {
+      return Array.isArray(entry?.workspaceIds)
+        ? entry.workspaceIds.filter((workspaceId) => typeof workspaceId === 'string' && workspaceId.trim().length > 0)
+        : []
+    }
+
     function entryWorkspaces(entry) {
-      if (Array.isArray(entry.workspaces)) {
+      if (Array.isArray(entry?.workspaces)) {
         const paths = entry.workspaces.filter((path) => typeof path === 'string' && path.length > 0)
         if (paths.length > 0) return paths
       }
-      return typeof entry.workspace === 'string' && entry.workspace.length > 0 ? [entry.workspace] : []
+      return typeof entry?.workspace === 'string' && entry.workspace.length > 0 ? [entry.workspace] : []
     }
 
-    function workspaceNames(paths) {
-      return paths.map(workspaceName).join(', ')
+    function tokenKind(token) {
+      return token.startsWith('id:') ? 'id' : 'path'
+    }
+
+    function tokenValue(token) {
+      return token.slice(token.indexOf(':') + 1)
+    }
+
+    function choiceForToken(token, choices) {
+      return choices.find((choice) => choice.token === token)
+    }
+
+    /** Build selectable workspace options from DSH 0.4 workspace ids and unresolved legacy paths. */
+    function buildWorkspaceChoices(registeredWorkspaces, entries) {
+      const choices = []
+      const registeredPaths = []
+      for (const workspace of registeredWorkspaces) {
+        const workspaceId = typeof workspace?.workspaceId === 'string'
+          ? workspace.workspaceId
+          : typeof workspace?.id === 'string' ? workspace.id : ''
+        if (workspaceId.length === 0) continue
+        const token = `id:${workspaceId}`
+        if (choices.some((choice) => choice.token === token)) continue
+        const path = typeof workspace.path === 'string' ? workspace.path : ''
+        if (path.length > 0) registeredPaths.push(path)
+        const label = typeof workspace.title === 'string' && workspace.title.trim().length > 0
+          ? workspace.title.trim()
+          : workspaceName(path || workspaceId)
+        choices.push({ token, kind: 'id', value: workspaceId, label, detail: path })
+      }
+      for (const entry of entries) {
+        for (const path of entryWorkspaces(entry)) {
+          if (registeredPaths.some((registered) => samePath(registered, path))) continue
+          const token = `path:${path}`
+          if (choices.some((choice) => choice.token === token)) continue
+          choices.push({ token, kind: 'path', value: path, label: workspaceName(path), detail: path })
+        }
+      }
+      return choices.sort((a, b) => a.label.localeCompare(b.label))
+    }
+
+    /** Prefer canonical workspace ids when a legacy path belongs to a registered workspace. */
+    function normalizeEntryTokens(entry, choices) {
+      if (entry?.scope === 'global') return []
+      const ids = entryWorkspaceIds(entry)
+      if (ids.length > 0) return ids.map((workspaceId) => `id:${workspaceId}`)
+      return entryWorkspaces(entry).map((path) => {
+        const match = choices.find((choice) => choice.kind === 'id' && choice.detail && samePath(choice.detail, path))
+        return match ? match.token : `path:${path}`
+      })
+    }
+
+    function workspacePayload(tokens) {
+      const workspaceIds = tokens.filter((token) => tokenKind(token) === 'id').map(tokenValue)
+      const workspaces = tokens.filter((token) => tokenKind(token) === 'path').map(tokenValue)
+      if (workspaceIds.length > 0 && workspaces.length > 0) return { error: true }
+      if (workspaceIds.length > 0) return { workspaceIds }
+      return { workspaces }
+    }
+
+    function workspaceNames(tokens, choices) {
+      return tokens.map((token) => {
+        const choice = choiceForToken(token, choices)
+        if (choice) return choice.label
+        return tokenKind(token) === 'id' ? tokenValue(token) : workspaceName(tokenValue(token))
+      }).join(', ')
+    }
+
+    function workspaceDetails(tokens, choices) {
+      return tokens.map((token) => {
+        const choice = choiceForToken(token, choices)
+        if (choice) return choice.detail || choice.label
+        return tokenValue(token)
+      }).join(', ')
     }
 
     function sameWorkspaces(left, right) {
-      return left.length === right.length && left.every((path) => right.includes(path))
+      return left.length === right.length && left.every((token) => right.includes(token))
+    }
+
+    function toggleWorkspaceToken(current, token, checked) {
+      if (!checked) return current.filter((item) => item !== token)
+      const family = tokenKind(token)
+      const sameFamily = current.filter((item) => tokenKind(item) === family)
+      return sameFamily.includes(token) ? sameFamily : [...sameFamily, token]
     }
 
     /** Scope and Workspace selectors shared by the Add note and Edit note forms. */
@@ -856,19 +948,19 @@ window.__ModuleLoader__.load({
         },
           h('span', null, t('form.workspaces')),
           h('div', { className: 'dm-workspace-choices' },
-            choices.map((path) => h('label', {
-              key: path,
+            choices.map((choice) => h('label', {
+              key: choice.token,
               className: 'dm-workspace-option',
-              title: path,
+              title: choice.detail || choice.label,
             },
               h('input', {
                 type: 'checkbox',
-                value: path,
-                checked: selected.includes(path),
+                value: choice.token,
+                checked: selected.includes(choice.token),
                 disabled,
-                onChange: (event) => onToggleWorkspace(path, event.target.checked),
+                onChange: (event) => onToggleWorkspace(choice.token, event.target.checked),
               }),
-              h('span', null, workspaceName(path)),
+              h('span', null, choice.label),
             )),
           ),
         ))
@@ -876,10 +968,10 @@ window.__ModuleLoader__.load({
       return fields
     }
 
-    function groupEntries(entries) {
+    function groupEntries(entries, choices) {
       const groups = new Map()
       for (const entry of entries) {
-        const workspaces = entry.scope === 'global' ? [] : entryWorkspaces(entry)
+        const workspaces = normalizeEntryTokens(entry, choices)
         const key = entry.scope === 'global'
           ? 'global'
           : `ws:${JSON.stringify([...workspaces].sort())}`
@@ -899,14 +991,15 @@ window.__ModuleLoader__.load({
       for (const group of out) group.items.sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id))
       out.sort((a, b) => {
         if (a.scope !== b.scope) return a.scope === 'global' ? -1 : 1
-        return workspaceNames(a.workspaces).localeCompare(workspaceNames(b.workspaces))
+        return workspaceNames(a.workspaces, choices).localeCompare(workspaceNames(b.workspaces, choices))
       })
       return out
     }
 
-    function matchesFilter(entry, words) {
+    function matchesFilter(entry, words, choices) {
       if (words.length === 0) return true
-      const haystack = `${entry.text} ${entry.kind} ${entry.scope === 'global' ? 'global' : workspaceNames(entryWorkspaces(entry))}`
+      const tokens = normalizeEntryTokens(entry, choices)
+      const haystack = `${entry.text} ${entry.kind} ${entry.scope === 'global' ? 'global' : `${workspaceNames(tokens, choices)} ${workspaceDetails(tokens, choices)}`}`
         .toLowerCase()
       return words.every((word) => haystack.includes(word))
     }
@@ -1188,7 +1281,7 @@ window.__ModuleLoader__.load({
       const [text, setText] = useState('')
       const [kind, setKind] = useState('fact')
       const [scope, setScope] = useState('global')
-      const [selectedWorkspaces, setSelectedWorkspaces] = useState(() => workspaces.length > 0 ? [workspaces[0]] : [])
+      const [selectedWorkspaces, setSelectedWorkspaces] = useState(() => workspaces.length > 0 ? [workspaces[0].token] : [])
       const [saving, setSaving] = useState(false)
       const [error, setError] = useState(null)
       const areaRef = useRef(null)
@@ -1203,14 +1296,12 @@ window.__ModuleLoader__.load({
         if (next === 'workspace') {
           setSelectedWorkspaces((current) => current.length > 0 || workspaces.length === 0
             ? current
-            : [workspaces[0]])
+            : [workspaces[0].token])
         }
       }, [workspaces])
 
-      const toggleWorkspace = useCallback((path, checked) => {
-        setSelectedWorkspaces((current) => checked
-          ? (current.includes(path) ? current : [...current, path])
-          : current.filter((item) => item !== path))
+      const toggleWorkspace = useCallback((token, checked) => {
+        setSelectedWorkspaces((current) => toggleWorkspaceToken(current, token, checked))
       }, [])
 
       const submit = useCallback(async (event) => {
@@ -1221,7 +1312,8 @@ window.__ModuleLoader__.load({
           setError({ key: 'error.empty' })
           return
         }
-        if (scope === 'workspace' && selectedWorkspaces.length === 0) {
+        const target = workspacePayload(selectedWorkspaces)
+        if (scope === 'workspace' && (selectedWorkspaces.length === 0 || target.error)) {
           setError({ key: 'error.invalid' })
           return
         }
@@ -1234,7 +1326,7 @@ window.__ModuleLoader__.load({
               text,
               kind,
               scope,
-              ...(scope === 'workspace' ? { workspaces: selectedWorkspaces } : {}),
+              ...(scope === 'workspace' ? target : {}),
             }),
           })
           onSaved(payload)
@@ -1296,22 +1388,18 @@ window.__ModuleLoader__.load({
     function EditNote({ t, entry, limits, workspaces = [], onSaved, onCancel }) {
       const maxChars = limits?.maxTextChars ?? DEFAULT_LIMITS.maxTextChars
       const initialScope = entry.scope === 'workspace' ? 'workspace' : 'global'
-      const initialWorkspaces = useMemo(() => entryWorkspaces(entry), [entry])
+      const initialWorkspaces = useMemo(() => normalizeEntryTokens(entry, workspaces), [entry, workspaces])
       const [text, setText] = useState(entry.text)
       const [kind, setKind] = useState(entry.kind)
       const [scope, setScope] = useState(initialScope)
       const [selectedWorkspaces, setSelectedWorkspaces] = useState(() => initialWorkspaces.length > 0
         ? initialWorkspaces
-        : workspaces.length > 0 ? [workspaces[0]] : [])
+        : workspaces.length > 0 ? [workspaces[0].token] : [])
       const [saving, setSaving] = useState(false)
       const [error, setError] = useState(null)
       const areaRef = useRef(null)
 
-      const choices = useMemo(() => {
-        const seen = new Set(workspaces)
-        for (const path of initialWorkspaces) seen.add(path)
-        return [...seen].sort((a, b) => workspaceName(a).localeCompare(workspaceName(b)))
-      }, [initialWorkspaces, workspaces])
+      const choices = workspaces
 
       useEffect(() => {
         if (areaRef.current !== null) areaRef.current.focus()
@@ -1321,14 +1409,12 @@ window.__ModuleLoader__.load({
         const next = event.target.value === 'workspace' ? 'workspace' : 'global'
         setScope(next)
         if (next === 'workspace' && selectedWorkspaces.length === 0 && choices.length > 0) {
-          setSelectedWorkspaces([choices[0]])
+          setSelectedWorkspaces([choices[0].token])
         }
       }, [choices, selectedWorkspaces])
 
-      const toggleWorkspace = useCallback((path, checked) => {
-        setSelectedWorkspaces((current) => checked
-          ? (current.includes(path) ? current : [...current, path])
-          : current.filter((item) => item !== path))
+      const toggleWorkspace = useCallback((token, checked) => {
+        setSelectedWorkspaces((current) => toggleWorkspaceToken(current, token, checked))
       }, [])
 
       const scopeChanged = scope !== initialScope
@@ -1343,7 +1429,8 @@ window.__ModuleLoader__.load({
           setError({ key: 'error.emptyEdit' })
           return
         }
-        if (scope === 'workspace' && selectedWorkspaces.length === 0) {
+        const target = workspacePayload(selectedWorkspaces)
+        if (scope === 'workspace' && (selectedWorkspaces.length === 0 || target.error)) {
           setError({ key: 'error.invalid' })
           return
         }
@@ -1356,7 +1443,7 @@ window.__ModuleLoader__.load({
               text,
               kind,
               scope,
-              ...(scope === 'workspace' ? { workspaces: selectedWorkspaces } : {}),
+              ...(scope === 'workspace' ? target : {}),
             }),
           })
           onSaved(payload)
@@ -1531,23 +1618,12 @@ window.__ModuleLoader__.load({
 
       useEffect(() => { void load() }, [load])
 
-      const workspaces = useMemo(() => {
-        const seen = new Set()
-        for (const workspace of registeredWorkspaces) {
-          if (workspace && typeof workspace.path === 'string' && workspace.path.length > 0) {
-            seen.add(workspace.path)
-          }
-        }
-        for (const entry of entries) {
-          for (const path of entryWorkspaces(entry)) seen.add(path)
-        }
-        return [...seen].sort((a, b) => workspaceName(a).localeCompare(workspaceName(b)))
-      }, [entries, registeredWorkspaces])
+      const workspaces = useMemo(() => buildWorkspaceChoices(registeredWorkspaces, entries), [entries, registeredWorkspaces])
 
       const activeWords = useMemo(() => filter.toLowerCase().split(/\s+/).filter(Boolean), [filter])
 
-      const visibleEntries = useMemo(() => entries.filter((entry) => matchesFilter(entry, activeWords)), [entries, activeWords])
-      const groups = useMemo(() => groupEntries(visibleEntries), [visibleEntries])
+      const visibleEntries = useMemo(() => entries.filter((entry) => matchesFilter(entry, activeWords, workspaces)), [entries, activeWords, workspaces])
+      const groups = useMemo(() => groupEntries(visibleEntries, workspaces), [visibleEntries, workspaces])
 
       const announce = useCallback((message) => {
         setAnnouncement('')
@@ -1672,12 +1748,12 @@ window.__ModuleLoader__.load({
             className: 'dm-group',
             'aria-label': group.scope === 'global'
               ? t('group.global.label')
-              : t('group.workspace.label', { name: workspaceNames(group.workspaces) }),
+              : t('group.workspace.label', { name: workspaceNames(group.workspaces, workspaces) }),
           },
             h('div', { className: 'dm-group-head' },
               h('div', { className: 'dm-group-heading' },
-                h('h2', { className: 'dm-group-title' }, group.scope === 'global' ? t('group.global') : workspaceNames(group.workspaces)),
-                group.scope === 'workspace' ? h('p', { className: 'dm-group-path', title: group.workspaces.join(', ') }, group.workspaces.join(', ')) : null,
+                h('h2', { className: 'dm-group-title' }, group.scope === 'global' ? t('group.global') : workspaceNames(group.workspaces, workspaces)),
+                group.scope === 'workspace' ? h('p', { className: 'dm-group-path', title: workspaceDetails(group.workspaces, workspaces) }, workspaceDetails(group.workspaces, workspaces)) : null,
               ),
               h('span', { className: 'dm-group-count' }, noteCount(group.items.length, t)),
             ),

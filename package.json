@@ -1,6 +1,6 @@
 {
   "name": "@thestreamcode/dsh-memory",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "type": "module",
   "description": "Curated long-term memory across sessions: a memory tool, a compact prompt context, and a minimal Memory page.",
   "license": "MIT",
@@ -52,6 +52,11 @@
     "scripts",
     "tests",
     ".github",
+    ".editorconfig",
+    "AGENTS.md",
+    "CODE_OF_CONDUCT.md",
+    "SUPPORT.md",
+    "TRADEMARKS.md",
     "CONTRIBUTING.md",
     "CHANGELOG.md",
     "SECURITY.md",
@@ -64,7 +69,6 @@
     },
     "client": {
       "platform": "web",
-      "immediately": true,
       "inject": [
         "@deepseek-ai/dsh-client-ui-renderer",
         "@deepseek-ai/dsh-client-ui-layout",
